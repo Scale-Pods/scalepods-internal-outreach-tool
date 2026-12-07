@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { resolveCampaignRangeFromParams } from '@/lib/campaign-date-range';
 import { getOutreachLeadsPage, type OutreachChannel } from '@/lib/services/campaigns';
 
 const VALID_CHANNELS: OutreachChannel[] = ['email', 'whatsapp', 'voice'];
@@ -16,8 +17,7 @@ export async function GET(req: NextRequest) {
         const statusFilter = searchParams.getAll('status').filter(Boolean);
         const activeOnly = searchParams.get('activeOnly') === 'true';
         const enrichedOnly = searchParams.get('enrichedOnly') === 'true' || searchParams.get('is_enriched') === 'true';
-        const from = searchParams.get('from') || undefined;
-        const to = searchParams.get('to') || undefined;
+        const { from, to } = resolveCampaignRangeFromParams(searchParams);
 
         const result = await getOutreachLeadsPage({
             page,

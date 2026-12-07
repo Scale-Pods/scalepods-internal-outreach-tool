@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { resolveCampaignRangeFromParams } from '@/lib/campaign-date-range';
 import { getChannelStats, getChannelCampaignOptions, type OutreachChannel } from '@/lib/services/campaigns';
 
 export const dynamic = 'force-dynamic';
@@ -13,8 +14,7 @@ export async function GET(req: NextRequest) {
             return NextResponse.json({ error: 'channel must be one of email, whatsapp, voice' }, { status: 400 });
         }
         const channel = channelParam as OutreachChannel;
-        const from = searchParams.get('from') || undefined;
-        const to = searchParams.get('to') || undefined;
+        const { from, to } = resolveCampaignRangeFromParams(searchParams);
 
         const [stats, campaignOptions] = await Promise.all([
             getChannelStats(channel, { from, to }),

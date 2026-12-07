@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { resolveCampaignRangeFromParams } from '@/lib/campaign-date-range';
 import { getCampaignWaLeads } from '@/lib/services/campaign-whatsapp';
 
 export const dynamic = 'force-dynamic';
@@ -9,8 +10,7 @@ export async function GET(req: NextRequest) {
         const page = parseInt(searchParams.get('page') || '1', 10);
         const pageSize = parseInt(searchParams.get('pageSize') || '15', 10);
         const search = searchParams.get('search') || undefined;
-        const from = searchParams.get('from') || undefined;
-        const to = searchParams.get('to') || undefined;
+        const { from, to } = resolveCampaignRangeFromParams(searchParams);
         const replyStatus = searchParams.get('replyStatus') || undefined;
         const leadStatus = searchParams.get('leadStatus') || undefined;
         const campaignIds = searchParams.getAll('campaignId');
