@@ -195,8 +195,8 @@ function CampaignWhatsAppOverviewContent() {
                                         onClick={() => toggleCampaign(c.id)}
                                     >
                                         <div className="flex flex-col min-w-0">
-                                            <span className="truncate font-medium">{c.name}</span>
-                                            {c.alias && <span className="text-[10px] text-slate-400 truncate">Alias: {c.alias}</span>}
+                                            <span className="truncate font-medium">{c.alias || c.name}</span>
+                                            {c.alias && <span className="text-[10px] text-slate-400 truncate">{c.name}</span>}
                                         </div>
                                         {selectedCampaigns.includes(c.id) && (
                                             <Badge className="h-4 px-1 text-[9px] bg-cyan-600 text-white shrink-0">Active</Badge>

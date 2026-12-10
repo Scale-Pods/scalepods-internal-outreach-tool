@@ -286,8 +286,8 @@ function LeadsPageInner() {
                         ) : campaignOptions.map(opt => (
                             <DropdownMenuItem key={opt.id} onClick={() => toggleCampaignFilter(opt.id)} className="flex items-center justify-between gap-2">
                                 <div className="flex flex-col min-w-0">
-                                    <span className="truncate font-medium">{opt.name}</span>
-                                    {opt.alias && <span className="text-[10px] text-slate-400 truncate">Alias: {opt.alias}</span>}
+                                    <span className="truncate font-medium">{opt.alias || opt.name}</span>
+                                    {opt.alias && <span className="text-[10px] text-slate-400 truncate">{opt.name}</span>}
                                 </div>
                                 {campaignFilter.includes(opt.id) && <span className="shrink-0">✓</span>}
                             </DropdownMenuItem>

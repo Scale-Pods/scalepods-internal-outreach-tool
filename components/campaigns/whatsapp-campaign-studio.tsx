@@ -657,7 +657,7 @@ export function WhatsAppCampaignStudio({ initialCampaignId = 9 }: WhatsAppCampai
                 const statusLabel = c.instantlyStatus ? getInstantlyStatusBadge(c.instantlyStatus).label : null;
                 return (
                   <option key={c.id} value={c.id}>
-                    {`Campaign ${c.id} — ${c.alias || c.campaignName}${statusLabel ? ` (${statusLabel})` : ""}`}
+                    {`${c.alias ? `${c.alias} — ${c.campaignName}` : `Campaign ${c.id} — ${c.campaignName}`}${statusLabel ? ` (${statusLabel})` : ""}`}
                   </option>
                 );
               })}

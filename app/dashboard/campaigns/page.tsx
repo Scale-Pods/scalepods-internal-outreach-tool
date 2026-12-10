@@ -183,6 +183,7 @@ function CampaignCard({ campaign, href }: { campaign: CampaignSummary; href: str
         campaign.campaignId !== null && campaign.campaignId !== undefined && String(campaign.campaignId).trim() !== ""
             ? `ScalePods Internal Outreach ${campaign.campaignId}`
             : campaign.campaignName;
+    const primaryHeading = (campaign.campaignAlias && campaign.campaignAlias.trim()) || displayName;
 
     return (
         <Link href={href} className="block">
@@ -200,7 +201,7 @@ function CampaignCard({ campaign, href }: { campaign: CampaignSummary; href: str
                                 />
                                 <InstantlyStatusBadge status={campaign.instantlyStatus} className="shrink-0" />
                             </div>
-                            <p className="text-xl font-bold text-slate-900 truncate">{displayName}</p>
+                            <p className="text-xl font-bold text-slate-900 truncate">{primaryHeading}</p>
                         </div>
                     </div>
 

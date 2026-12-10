@@ -182,10 +182,10 @@ export default function CampaignEmailPage() {
                                         ? "bg-blue-50 border-blue-300 text-blue-800"
                                         : "bg-white border-border text-slate-700 hover:bg-slate-50"
                                 }`}
-                                title={`${opt.name}${opt.alias ? ` (${opt.alias})` : ""}`}
+                                title={`${opt.alias ? `${opt.alias} — ` : ""}${opt.name}`}
                             >
                                 <span className="font-semibold">
-                                    #{opt.id}{opt.alias ? ` · ${opt.alias}` : ""}
+                                    {opt.alias ? `${opt.alias} · #${opt.id}` : `#${opt.id}`}
                                 </span>
                                 <InstantlyStatusBadge status={opt.instantlyStatus} compact />
                             </button>
@@ -210,8 +210,8 @@ export default function CampaignEmailPage() {
                         {campaignOptions.map(opt => (
                             <DropdownMenuItem key={opt.id} onClick={() => toggleCampaignFilter(opt.id)} className="flex items-center justify-between gap-2.5">
                                 <div className="flex flex-col min-w-0 flex-1">
-                                    <span className="truncate font-medium">{opt.name}</span>
-                                    {opt.alias && <span className="text-[10px] text-slate-400 truncate">Alias: {opt.alias}</span>}
+                                    <span className="truncate font-medium">{opt.alias || opt.name}</span>
+                                    {opt.alias && <span className="text-[10px] text-slate-400 truncate">{opt.name}</span>}
                                 </div>
                                 <div className="flex items-center gap-1.5 shrink-0">
                                     <InstantlyStatusBadge status={opt.instantlyStatus} compact />

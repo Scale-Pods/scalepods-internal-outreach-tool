@@ -141,17 +141,26 @@ export function CampaignLabel({
     className?: string;
 }) {
     const trimmedAlias = typeof alias === "string" ? alias.trim() : "";
+    const hasValidId =
+        campaignId !== null &&
+        campaignId !== undefined &&
+        String(campaignId).trim() !== "" &&
+        String(campaignId) !== "unknown";
+    const canonicalName =
+        hasValidId && (!campaignName || /^ScalePods Internal Outreach\s+\d+$/i.test(campaignName.trim()))
+            ? `ScalePods Internal Outreach ${campaignId}`
+            : (campaignName || `Campaign ${campaignId ?? '—'}`);
 
     return (
         <div className={`inline-flex flex-col items-start min-w-0 ${className}`}>
             <CampaignBadge
                 campaignId={campaignId}
-                campaignName={campaignName}
+                campaignName={trimmedAlias || canonicalName}
                 className={badgeClassName}
             />
             {trimmedAlias ? (
-                <span className="mt-1 text-[10px] font-medium text-slate-600 leading-tight truncate max-w-full">
-                    <span className="text-slate-400 font-normal">Alias:</span> {trimmedAlias}
+                <span className="mt-1 text-[10px] font-medium text-slate-500 leading-tight truncate max-w-full">
+                    {canonicalName}
                 </span>
             ) : showUnassigned && !compact ? (
                 <span className="mt-1 text-[10px] text-slate-400 italic leading-tight">
