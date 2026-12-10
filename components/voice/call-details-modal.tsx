@@ -23,6 +23,41 @@ interface CallDetailsModalProps {
     isPublic?: boolean;
 }
 
+export function buildCampaignCallModalData(
+    call: any,
+    leadFallback?: { id?: string | null; name?: string | null; phone?: string | null }
+) {
+    return {
+        id: call.vapiCallId || call.id,
+        leadId: call.leadId ?? leadFallback?.id ?? null,
+        vapiCallId: call.vapiCallId,
+        source: call.source || 'sarvam',
+        type: call.isInbound ? 'inbound' : 'outbound',
+        name: call.leadName || leadFallback?.name,
+        phone: call.phone || leadFallback?.phone,
+        phoneNumber: call.agentPhone || undefined,
+        agentPhone: call.agentPhone || null,
+        assistantId: call.assistantId || null,
+        callRegion: call.callRegion || null,
+        ratePerMinuteInr: call.ratePerMinuteInr ?? null,
+        startedAt: call.callDate,
+        durationSeconds: call.durationSeconds,
+        status: call.status,
+        sentiment: call.sentiment,
+        sentimentScore: call.sentimentScore ?? null,
+        cost: call.costUsd !== null && call.costUsd !== undefined
+            ? `₹${call.costUsd.toLocaleString('en-IN', { maximumFractionDigits: 2, minimumFractionDigits: 2 })}`
+            : 'N/A',
+        callSummary: call.summary,
+        audio_url: call.recordingUrl,
+        transcript: call.transcript,
+        note: call.note,
+        campaignName: call.campaignName,
+        campaignAlias: call.campaignAlias || null,
+        callNumber: call.callNumber,
+    };
+}
+
 export function CallDetailsModal({ open, onOpenChange, call, isPublic = false }: CallDetailsModalProps) {
     const [fullCall, setFullCall] = useState<any>(null);
     const [localLoading, setLocalLoading] = useState(false);
@@ -47,14 +82,14 @@ export function CallDetailsModal({ open, onOpenChange, call, isPublic = false }:
             ? call.transcript.length > 0
             : !!(typeof call.transcript === 'string' && call.transcript.trim());
         const hasMessages = Array.isArray(call.messages) && call.messages.length > 0;
-        if (hasTranscript || hasMessages) return;
+        if (hasTranscript || hasMessages || call.source === 'sarvam') return;
 
         setLocalLoading(true);
         // Fetch fresh details to get messages/transcript if not present
         fetch(`/api/calls/${call.id}`)
             .then(res => res.ok ? res.json() : null)
             .then(data => {
-                if (data) setFullCall(data);
+                if (data) setFullCall((prev: any) => ({ ...data, ...prev }));
             })
             .catch(err => console.error("Error fetching details", err))
             .finally(() => setLocalLoading(false));
@@ -129,17 +164,19 @@ export function CallDetailsModal({ open, onOpenChange, call, isPublic = false }:
     // Cost is pre-formatted in /api/calls route as "X credits", fallback to displayCall.cost
     const costDisplay = displayCall.cost || (displayCall.metadata?.cost ? `${displayCall.metadata.cost} credits` : (displayCall.metadata?.charging?.call_charge !== undefined ? `${displayCall.metadata.charging.call_charge} credits` : 'N/A'));
 
-    const startedAtDisplay = displayCall.metadata?.start_time_unix_secs
-        ? new Date(displayCall.metadata.start_time_unix_secs * 1000).toLocaleString('en-US', {
-            year: 'numeric',
-            month: 'numeric',
+    const rawStartedDate = displayCall.metadata?.start_time_unix_secs
+        ? new Date(displayCall.metadata.start_time_unix_secs * 1000)
+        : (displayCall.startedAt ? new Date(displayCall.startedAt) : null);
+    const startedAtDisplay = rawStartedDate && !isNaN(rawStartedDate.getTime())
+        ? rawStartedDate.toLocaleString('en-US', {
+            month: 'short',
             day: 'numeric',
+            year: 'numeric',
             hour: 'numeric',
-            minute: 'numeric',
-            second: 'numeric',
+            minute: '2-digit',
             hour12: true
         })
-        : (displayCall.startedAt ? new Date(displayCall.startedAt).toLocaleString() : (displayCall.date || 'N/A'));
+        : (displayCall.date || 'N/A');
 
     // Determine Call Type and entities
     const rawDynamicVars = displayCall.conversation_initiation_client_data?.dynamic_variables || {};
@@ -150,8 +187,22 @@ export function CallDetailsModal({ open, onOpenChange, call, isPublic = false }:
     const callTypeDisplay = isInbound ? "Inbound" : "Outbound";
 
     const guestNumber = displayCall.customer_number || displayCall.phone || displayCall.caller_number || "Unknown";
-    const assistantNumber = displayCall.phoneNumber || "Unknown";
-    const assistantName = displayCall.agent_name || (displayCall.source === 'vapi' ? "Vapi AI Assistant" : "AI Agent");
+    const assistantNumber = displayCall.agentPhone || displayCall.phoneNumber || displayCall.from_number || "Unknown";
+    const assistantRegion =
+        displayCall.callRegion === 'India' || assistantNumber.startsWith('+91')
+            ? 'Indian Number'
+            : displayCall.callRegion === 'US' || assistantNumber.startsWith('+1')
+                ? 'US Number'
+                : assistantNumber.startsWith('+44')
+                    ? 'UK Number'
+                    : null;
+    const assistantName =
+        displayCall.agent_name ||
+        (displayCall.source === 'sarvam'
+            ? "Sarvam AI Agent"
+            : displayCall.source === 'vapi'
+                ? "Vapi AI Assistant"
+                : "AI Agent");
 
     // Reconstruct connection logic
     let fromName;
@@ -166,7 +217,7 @@ export function CallDetailsModal({ open, onOpenChange, call, isPublic = false }:
         ? call.name
         : (displayCall.name && displayCall.name !== "Guest" && displayCall.name !== "Unknown"
             ? displayCall.name
-            : (displayCall.lead?.name || displayCall.user_name || displayCall.metadata?.user_name || rawDynamicVars.user_name || displayCall.customer?.name || "Guest"));
+            : (displayCall.lead?.name || displayCall.user_name || displayCall.metadata?.user_name || rawDynamicVars.user_name || displayCall.customer?.name || "Customer"));
 
     if (isInbound) {
         // Customer calls us
@@ -176,12 +227,12 @@ export function CallDetailsModal({ open, onOpenChange, call, isPublic = false }:
 
         toName = assistantName;
         toSubInfo = assistantNumber;
-        toLabel = `To (Assistant: ${assistantNumber})`;
+        toLabel = assistantRegion ? `To (AI Agent · ${assistantRegion})` : "To (AI Agent)";
     } else {
         // We call the customer (or a Web Call simulating us calling)
         fromName = assistantName;
         fromSubInfo = assistantNumber;
-        fromLabel = `From (Assistant: ${assistantNumber})`;
+        fromLabel = assistantRegion ? `From (AI Agent · ${assistantRegion})` : "From (AI Agent)";
 
         toName = extractedGuestName;
         toSubInfo = guestNumber;
@@ -264,84 +315,148 @@ export function CallDetailsModal({ open, onOpenChange, call, isPublic = false }:
                         </div>
                     )}
                     {/* Call Overview */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 sm:gap-6 p-4 sm:p-6 bg-slate-50/50 border-b border-border items-start">
-                        {/* Column 1: Status & Type */}
-                        <div className="space-y-6">
-                            <div>
-                                <p className="text-xs text-slate-500 font-medium uppercase tracking-wider mb-1">Status</p>
-                                <Badge className={`${displayCall.status === 'done' || displayCall.status === 'ended' || displayCall.status === 'success' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'} border-none shadow-none uppercase text-[10px] px-2.5 py-0.5`}>
+                    <div className="p-4 sm:p-6 bg-slate-50/70 border-b border-border space-y-4">
+                        {/* Top Row: Customer Name + Outcome Badges */}
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div className="min-w-0">
+                                <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mb-1">Customer Name</p>
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                    <div className="h-8 w-8 rounded-full bg-blue-50 border border-blue-100 text-blue-600 flex items-center justify-center shrink-0">
+                                        <User className="h-4 w-4" />
+                                    </div>
+                                    <span className="text-base sm:text-lg font-bold text-slate-900 break-words leading-snug">
+                                        {extractedGuestName}
+                                    </span>
+                                </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                <Badge className={`${displayCall.status === 'done' || displayCall.status === 'ended' || displayCall.status === 'success' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'} border-none shadow-none uppercase text-[10px] font-bold px-2.5 py-1`}>
                                     {displayCall.status || 'Unknown'}
                                 </Badge>
-                            </div>
-                            <div>
-                                <p className="text-xs text-slate-500 font-medium uppercase tracking-wider mb-1">Type</p>
-                                <Badge variant="outline" className="border-border text-slate-600 uppercase text-[10px] px-2.5 py-0.5">
+                                <Badge variant="outline" className="bg-white border-slate-200 text-slate-700 uppercase text-[10px] font-bold px-2.5 py-1">
                                     {callTypeDisplay}
                                 </Badge>
+                                {displayCall.sentiment && (
+                                    <Badge
+                                        variant="outline"
+                                        className={`uppercase text-[10px] px-2.5 py-1 font-bold ${
+                                            displayCall.sentiment === 'positive'
+                                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                                : displayCall.sentiment === 'negative'
+                                                    ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                                    : 'bg-slate-100 text-slate-600 border-slate-200'
+                                        }`}
+                                    >
+                                        Sentiment: {displayCall.sentiment}
+                                    </Badge>
+                                )}
                             </div>
                         </div>
 
-                        {/* Column 2: Duration & Date */}
-                        <div className="space-y-6">
-                            <div>
-                                <p className="text-xs text-slate-500 font-medium uppercase tracking-wider mb-1">Duration</p>
-                                <div className="flex items-center gap-2">
-                                    <Clock className="h-4 w-4 text-slate-400" />
-                                    <span className="font-bold text-slate-900">{durationDisplay}</span>
+                        {/* Metric Tiles */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+                            <div className="rounded-xl border border-slate-200/80 bg-white px-3.5 py-2.5">
+                                <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mb-1">Duration</p>
+                                <div className="flex items-center gap-1.5">
+                                    <Clock className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                                    <span className="text-sm font-bold text-slate-900">{durationDisplay}</span>
                                 </div>
                             </div>
-                            <div>
-                                <p className="text-xs text-slate-500 font-medium uppercase tracking-wider mb-1">Date & Time</p>
-                                <div className="flex items-center gap-2">
-                                    <Calendar className="h-4 w-4 text-slate-400" />
-                                    <span className="text-sm text-slate-700">{startedAtDisplay}</span>
-                                </div>
-                            </div>
-                        </div>
 
-                        {/* Column 3: Cost breakdown Top */}
-                        <div className="space-y-6">
-                            <div>
-                                <p className="text-xs text-slate-500 font-medium uppercase tracking-wider mb-1">Call Cost</p>
-                                <span className="font-bold text-slate-900">{costDisplay}</span>
-                            </div>
-                            {(displayCall.llm_charge > 0 || displayCall.metadata?.charging?.llm_charge > 0) && (
-                                <div>
-                                    <p className="text-xs text-slate-500 font-medium uppercase tracking-wider mb-1">Credits (LLM)</p>
-                                    <span className="font-bold text-slate-900">{displayCall.llm_charge || displayCall.metadata?.charging?.llm_charge}</span>
+                            <div className="rounded-xl border border-slate-200/80 bg-white px-3.5 py-2.5">
+                                <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mb-1">Date &amp; Time</p>
+                                <div className="flex items-center gap-1.5">
+                                    <Calendar className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                                    <span className="text-xs font-semibold text-slate-700 leading-snug">{startedAtDisplay}</span>
                                 </div>
-                            )}
-                        </div>
+                            </div>
 
-                        {/* Column 4: LLM Cost & Name */}
-                        <div className="space-y-6">
-                            {(displayCall.llm_price > 0 || displayCall.metadata?.charging?.llm_price > 0) && (
-                                <div>
-                                    <p className="text-xs text-slate-500 font-medium uppercase tracking-wider mb-1">LLM Cost</p>
-                                    <div className="flex flex-col">
-                                        <span className="font-bold text-slate-900">
-                                            ${((displayCall.llm_price || displayCall.metadata?.charging?.llm_price || 0) / Math.max(1, (displayCall.durationSeconds / 60) || 1)).toFixed(4)} / min
-                                        </span>
-                                        <span className="text-xs text-slate-500 mt-0.5">
-                                            Total: ${(displayCall.llm_price || displayCall.metadata?.charging?.llm_price || 0).toFixed(4)}
-                                        </span>
+                            <div className="rounded-xl border border-slate-200/80 bg-white px-3.5 py-2.5">
+                                <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mb-1">Call Cost</p>
+                                <div className="text-sm font-bold text-slate-900">{costDisplay}</div>
+                                {displayCall.ratePerMinuteInr && (
+                                    <p className="text-[10px] font-medium text-slate-500 mt-0.5">
+                                        ₹{displayCall.ratePerMinuteInr}/min · {displayCall.callRegion === 'India' ? 'Indian (+91)' : 'US (+1)'}
+                                    </p>
+                                )}
+                                {(displayCall.llm_charge > 0 || displayCall.metadata?.charging?.llm_charge > 0) && (
+                                    <p className="text-[10px] text-slate-500 mt-0.5">
+                                        LLM: {displayCall.llm_charge || displayCall.metadata?.charging?.llm_charge} credits
+                                    </p>
+                                )}
+                            </div>
+
+                            {(assistantRegion || assistantNumber !== "Unknown") ? (
+                                <div className="rounded-xl border border-slate-200/80 bg-white px-3.5 py-2.5">
+                                    <div className="flex items-center justify-between gap-1.5 mb-1">
+                                        <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Agent Number</p>
+                                        {assistantRegion && (
+                                            <Badge
+                                                variant="outline"
+                                                className={`text-[9px] font-bold px-1.5 py-0 leading-tight ${
+                                                    assistantRegion.includes('Indian')
+                                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                                        : 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                                }`}
+                                            >
+                                                {assistantRegion.replace(' Number', '')}
+                                            </Badge>
+                                        )}
                                     </div>
+                                    <span className="text-xs font-mono font-bold text-slate-800 block truncate">
+                                        {assistantNumber !== "Unknown" ? assistantNumber : assistantRegion}
+                                    </span>
                                 </div>
-                            )}
-                            <div>
-                                <p className="text-xs text-slate-500 font-medium uppercase tracking-wider mb-1">Guest Name</p>
-                                <div className="flex items-center gap-2">
-                                    <User className="h-4 w-4 text-slate-400" />
-                                    <span className="font-bold text-slate-900 truncate max-w-[150px]" title={extractedGuestName}>{extractedGuestName}</span>
+                            ) : (displayCall.llm_price > 0 || displayCall.metadata?.charging?.llm_price > 0) ? (
+                                <div className="rounded-xl border border-slate-200/80 bg-white px-3.5 py-2.5">
+                                    <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mb-1">LLM Cost</p>
+                                    <span className="text-sm font-bold text-slate-900 block">
+                                        ${((displayCall.llm_price || displayCall.metadata?.charging?.llm_price || 0) / Math.max(1, (displayCall.durationSeconds / 60) || 1)).toFixed(4)} / min
+                                    </span>
+                                    <span className="text-[10px] text-slate-500 mt-0.5 block">
+                                        Total: ${(displayCall.llm_price || displayCall.metadata?.charging?.llm_price || 0).toFixed(4)}
+                                    </span>
                                 </div>
-                            </div>
+                            ) : null}
                         </div>
                     </div>
 
                     <div className="p-4 sm:p-6 space-y-5 sm:space-y-6">
                         {/* Call Information */}
                         <div>
-                            <h3 className="text-sm font-bold text-slate-900 mb-3 uppercase tracking-wide">Call Information</h3>
+                            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                                <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide">Call Information</h3>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                    {displayCall.callNumber && (
+                                        <Badge variant="outline" className="text-[10px] font-bold bg-slate-50 text-slate-700 border-slate-200">
+                                            Call {displayCall.callNumber}
+                                        </Badge>
+                                    )}
+                                    <Badge
+                                        variant="outline"
+                                        className={`text-[10px] font-bold gap-1 ${
+                                            audioUrl
+                                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                                : 'bg-slate-50 text-slate-400 border-slate-200'
+                                        }`}
+                                    >
+                                        <Volume2 className="h-3 w-3" />
+                                        {audioUrl ? 'Audio Available' : 'No Audio'}
+                                    </Badge>
+                                    <Badge
+                                        variant="outline"
+                                        className={`text-[10px] font-bold gap-1 ${
+                                            messages.length > 0
+                                                ? 'bg-cyan-50 text-cyan-700 border-cyan-200'
+                                                : 'bg-slate-50 text-slate-400 border-slate-200'
+                                        }`}
+                                    >
+                                        <FileText className="h-3 w-3" />
+                                        {messages.length > 0 ? 'Transcript Available' : 'No Transcript'}
+                                    </Badge>
+                                </div>
+                            </div>
                             <div className="p-3.5 sm:p-5 border border-border rounded-xl bg-white shadow-sm">
                                 <div className="hidden sm:flex justify-between items-center mb-3 px-2">
                                     <p className="text-xs uppercase tracking-wider text-slate-500 font-bold">{fromLabel}</p>
@@ -350,14 +465,14 @@ export function CallDetailsModal({ open, onOpenChange, call, isPublic = false }:
                                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 sm:gap-4">
 
                                     <div className="flex items-center gap-3 sm:gap-4 flex-1 min-w-0">
-                                        <div className={`h-10 w-10 sm:h-11 sm:w-11 shrink-0 rounded-full flex items-center justify-center ${fromLabel.includes('Assistant') ? 'bg-purple-100 text-purple-600' : 'bg-blue-50 text-blue-600'}`}>
-                                            {fromLabel.includes('Assistant') ? <Avatar><AvatarFallback>AI</AvatarFallback></Avatar> : <Phone className="h-5 w-5" />}
+                                        <div className={`h-10 w-10 sm:h-11 sm:w-11 shrink-0 rounded-full flex items-center justify-center ${fromLabel.includes('AI Agent') || fromLabel.includes('Assistant') ? 'bg-purple-100 text-purple-600' : 'bg-blue-50 text-blue-600'}`}>
+                                            {fromLabel.includes('AI Agent') || fromLabel.includes('Assistant') ? <Avatar><AvatarFallback>AI</AvatarFallback></Avatar> : <Phone className="h-5 w-5" />}
                                         </div>
                                         <div className="flex-1 min-w-0 font-semibold text-slate-900 border border-border bg-slate-50/50 rounded-lg px-3 sm:px-4 py-2.5 sm:py-3">
                                             <span className="sm:hidden block text-[10px] uppercase tracking-wider text-slate-400 font-bold mb-0.5">{fromLabel}</span>
-                                            <span className="block text-sm truncate">{fromName}</span>
+                                            <span className="block text-sm break-words">{fromName}</span>
                                             {fromSubInfo !== "Unknown" && fromSubInfo !== "Website/API" && (
-                                                <span className="block text-xs font-normal text-slate-500 mt-0.5 tracking-wide truncate">{`+${fromSubInfo.replace(/\+/g, '')}`}</span>
+                                                <span className="block text-xs font-mono font-normal text-slate-500 mt-0.5 tracking-wide break-all">{`+${fromSubInfo.replace(/\+/g, '')}`}</span>
                                             )}
                                         </div>
                                     </div>
@@ -372,13 +487,13 @@ export function CallDetailsModal({ open, onOpenChange, call, isPublic = false }:
                                     <div className="flex items-center gap-3 sm:gap-4 flex-1 min-w-0">
                                         <div className="flex-1 min-w-0 font-semibold text-slate-900 border border-border bg-slate-50/50 rounded-lg px-3 sm:px-4 py-2.5 sm:py-3 sm:text-right">
                                             <span className="sm:hidden block text-[10px] uppercase tracking-wider text-slate-400 font-bold mb-0.5">{toLabel}</span>
-                                            <span className="block text-sm truncate">{toName}</span>
+                                            <span className="block text-sm break-words">{toName}</span>
                                             {toSubInfo !== "Unknown" && toSubInfo !== "Website/API" && (
-                                                <span className="block text-xs font-normal text-slate-500 mt-0.5 tracking-wide truncate">{`+${toSubInfo.replace(/\+/g, '')}`}</span>
+                                                <span className="block text-xs font-mono font-normal text-slate-500 mt-0.5 tracking-wide break-all">{`+${toSubInfo.replace(/\+/g, '')}`}</span>
                                             )}
                                         </div>
-                                        <div className={`h-10 w-10 sm:h-11 sm:w-11 shrink-0 rounded-full flex items-center justify-center ${toLabel.includes('Assistant') ? 'bg-purple-100 text-purple-600' : 'bg-blue-50 text-blue-600'}`}>
-                                            {toLabel.includes('Assistant') ? <Avatar><AvatarFallback>AI</AvatarFallback></Avatar> : <Phone className="h-5 w-5" />}
+                                        <div className={`h-10 w-10 sm:h-11 sm:w-11 shrink-0 rounded-full flex items-center justify-center ${toLabel.includes('AI Agent') || toLabel.includes('Assistant') ? 'bg-purple-100 text-purple-600' : 'bg-blue-50 text-blue-600'}`}>
+                                            {toLabel.includes('AI Agent') || toLabel.includes('Assistant') ? <Avatar><AvatarFallback>AI</AvatarFallback></Avatar> : <Phone className="h-5 w-5" />}
                                         </div>
                                     </div>
 
@@ -391,26 +506,45 @@ export function CallDetailsModal({ open, onOpenChange, call, isPublic = false }:
                             )}
                         </div>
 
-                        {/* Summary Section (High Fidelity AI Summary) */}
+                        {/* Summary & Note Section (High Fidelity AI Summary) */}
                         {(() => {
                             const summaryText = displayCall.callSummary ||
                                 displayCall.analysis?.summary ||
                                 displayCall.summary ||
                                 displayCall.transcript_summary || "";
+                            const noteText = displayCall.note && String(displayCall.note).trim() !== String(summaryText).trim()
+                                ? String(displayCall.note).trim()
+                                : "";
 
-                            if (!summaryText) return null;
+                            if (!summaryText && !noteText) {
+                                return (
+                                    <div className="p-4 border border-dashed border-slate-200 rounded-xl bg-slate-50/60 text-xs text-slate-400 italic">
+                                        No call summary or note recorded for this call.
+                                    </div>
+                                );
+                            }
 
                             return (
-                                <div className="mb-8 p-6 bg-blue-50/40 border border-blue-100 rounded-2xl shadow-sm">
-                                    <div className="flex items-center gap-3 mb-4">
-                                        <div className="h-8 w-8 rounded-full bg-blue-600 flex items-center justify-center shrink-0 shadow-sm">
-                                            <FileText className="h-4 w-4 text-white" />
+                                <div className="space-y-4">
+                                    {summaryText && (
+                                        <div className="p-5 sm:p-6 bg-blue-50/40 border border-blue-100 rounded-2xl shadow-sm">
+                                            <div className="flex items-center gap-3 mb-4">
+                                                <div className="h-8 w-8 rounded-full bg-blue-600 flex items-center justify-center shrink-0 shadow-sm">
+                                                    <FileText className="h-4 w-4 text-white" />
+                                                </div>
+                                                <h3 className="text-sm font-bold text-slate-800 uppercase tracking-widest">Call Summary</h3>
+                                            </div>
+                                            <div className="pl-1">
+                                                <SummaryRenderer text={summaryText} />
+                                            </div>
                                         </div>
-                                        <h3 className="text-sm font-bold text-slate-800 uppercase tracking-widest">Call Summary</h3>
-                                    </div>
-                                    <div className="pl-1">
-                                        <SummaryRenderer text={summaryText} />
-                                    </div>
+                                    )}
+                                    {noteText && (
+                                        <div className="p-4 sm:p-5 bg-amber-50/40 border border-amber-200/70 rounded-xl">
+                                            <h3 className="text-xs font-bold text-amber-900 uppercase tracking-wider mb-1.5">Lead Call Note</h3>
+                                            <p className="text-xs sm:text-sm text-slate-700 leading-relaxed whitespace-pre-wrap">{noteText}</p>
+                                        </div>
+                                    )}
                                 </div>
                             );
                         })()}

@@ -1,7 +1,7 @@
 "use client";
 
 import { use, useEffect, useState } from "react";
-import { CallDetailsModal } from "@/components/voice/call-details-modal";
+import { CallDetailsModal, buildCampaignCallModalData } from "@/components/voice/call-details-modal";
 import { PhoneOff } from "lucide-react";
 
 export default function SharedCampaignCallPage({ params }: { params: Promise<{ leadId: string }> }) {
@@ -22,24 +22,7 @@ export default function SharedCampaignCallPage({ params }: { params: Promise<{ l
                     const data = await res.json();
                     const c = data.call;
                     const lead = data.lead;
-                    setCall(c ? {
-                        id: c.vapiCallId || c.id,
-                        leadId: lead?.id || null,
-                        vapiCallId: c.vapiCallId,
-                        type: c.isInbound ? 'inbound' : 'outbound',
-                        name: c.leadName || lead?.name,
-                        phone: c.phone || lead?.phone,
-                        startedAt: c.callDate,
-                        durationSeconds: c.durationSeconds,
-                        status: c.status,
-                        cost: c.costUsd !== null && c.costUsd !== undefined ? `₹${c.costUsd.toLocaleString('en-IN', { maximumFractionDigits: 2, minimumFractionDigits: 2 })}` : 'N/A',
-                        callSummary: c.summary,
-                        audio_url: c.recordingUrl,
-                        transcript: c.transcript,
-                        note: c.note,
-                        campaignName: c.campaignName,
-                        callNumber: c.callNumber,
-                    } : null);
+                    setCall(c ? buildCampaignCallModalData(c, lead) : null);
                     if (!c) setNotFound(true);
                 } else {
                     setNotFound(true);

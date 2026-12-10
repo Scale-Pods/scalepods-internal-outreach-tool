@@ -9,6 +9,44 @@ import { formatCampaignName, resolveCampaignInfo, parseSafeTimestamp } from '@/l
 // a full-table fetch of outreach_leads.
 const SARVAM_ACCOUNT = 'sarvam';
 
+export const SARVAM_AGENT_NUMBERS = {
+    indian: '+917965861257',
+    us: '+18788795982',
+} as const;
+
+export function isIndianPhoneNumber(phone?: string | null): boolean {
+    const cleaned = String(phone || '').trim().replace(/[^\d+]/g, '');
+    if (!cleaned) return false;
+    if (cleaned.startsWith('+91')) return true;
+    if (cleaned.startsWith('+')) return false;
+    const digits = cleaned.replace(/\D/g, '');
+    if (digits.length === 12 && digits.startsWith('91')) return true;
+    if (digits.length === 10 && /^[6-9]/.test(digits)) return true;
+    return false;
+}
+
+export function resolveSarvamAgentRoute(customerPhone?: string | null): {
+    region: 'India' | 'US';
+    label: 'Indian Number' | 'US Number';
+    agentPhone: string;
+    ratePerMinuteInr: number;
+} {
+    const indian = isIndianPhoneNumber(customerPhone);
+    return indian
+        ? {
+            region: 'India',
+            label: 'Indian Number',
+            agentPhone: SARVAM_AGENT_NUMBERS.indian,
+            ratePerMinuteInr: 5,
+        }
+        : {
+            region: 'US',
+            label: 'US Number',
+            agentPhone: SARVAM_AGENT_NUMBERS.us,
+            ratePerMinuteInr: 8,
+        };
+}
+
 export interface CampaignVoiceFilterParams {
     campaignIds?: string[];
     search?: string;
@@ -48,6 +86,10 @@ export interface CampaignVoiceCall {
     costUsd: number | null;
     source: 'sarvam';
     vapiCallId: string | null;
+    assistantId?: string | null;
+    agentPhone?: string | null;
+    callRegion?: 'India' | 'US';
+    ratePerMinuteInr?: number;
     callType: string | null;
     isInbound: boolean;
 }
@@ -120,30 +162,26 @@ export function extractSentimentScore(text?: string | null): number | null {
 
 /**
  * Normalizes voice sentiment string into positive, negative, neutral or unknown.
- * vapi_call_logs has no structured sentiment column, so this always runs off
- * the call summary text (passed as noteRaw).
+ * Prefers structured outreach_leads.call_X_sentiment when available, and otherwise
+ * derives sentiment from vapi_call_logs.summary with explicit sentiment markers
+ * prioritized over heuristic intent/temperature cues.
  */
 export function normalizeVoiceSentiment(sentimentRaw?: string | null, noteRaw?: string | null): {
     category: 'positive' | 'negative' | 'neutral' | 'unknown';
     score: number | null;
     raw: string | null;
 } {
-    const raw = sentimentRaw ? String(sentimentRaw).trim() : null;
+    const raw =
+        sentimentRaw !== null && sentimentRaw !== undefined && String(sentimentRaw).trim() !== ''
+            ? String(sentimentRaw).trim()
+            : null;
     const note = noteRaw ? String(noteRaw).trim() : '';
 
     const score = extractSentimentScore(raw) ?? extractSentimentScore(note);
 
     if (raw) {
         const lowerRaw = raw.toLowerCase();
-        if (
-            lowerRaw === 'positive' ||
-            lowerRaw.includes('positive') ||
-            lowerRaw.includes('interested') ||
-            lowerRaw.includes('callback') ||
-            lowerRaw.includes('expression of interest')
-        ) {
-            return { category: 'positive', score, raw };
-        }
+        // Check negative cues before positive substring matches (e.g. "not interested" contains "interested").
         if (
             lowerRaw === 'negative' ||
             lowerRaw.includes('negative') ||
@@ -157,33 +195,64 @@ export function normalizeVoiceSentiment(sentimentRaw?: string | null, noteRaw?: 
         if (
             lowerRaw === 'neutral' ||
             lowerRaw.includes('neutral') ||
-            lowerRaw.includes('general inquiry')
+            lowerRaw.includes('general inquiry') ||
+            lowerRaw.includes('information only') ||
+            lowerRaw.includes('information_only')
         ) {
             return { category: 'neutral', score, raw };
+        }
+        if (
+            lowerRaw === 'positive' ||
+            lowerRaw.includes('positive') ||
+            lowerRaw.includes('interested') ||
+            lowerRaw.includes('callback') ||
+            lowerRaw.includes('expression of interest')
+        ) {
+            return { category: 'positive', score, raw };
         }
         return { category: 'neutral', score, raw };
     }
 
     if (note) {
         const lowerNote = note.toLowerCase();
-        if (
-            lowerNote.includes('sentiment: positive') ||
-            lowerNote.includes('lead temperature: hot') ||
-            lowerNote.includes('lead temperature: warm') ||
-            lowerNote.includes('intent: interested') ||
-            lowerNote.includes('emotions: interested')
-        ) {
+
+        // 1. Explicit sentiment labels take precedence over intent/temperature heuristics.
+        if (/\bsentiment:\s*\**\s*negative\b/.test(lowerNote)) {
+            return { category: 'negative', score, raw: null };
+        }
+        if (/\bsentiment:\s*\**\s*neutral\b/.test(lowerNote)) {
+            return { category: 'neutral', score, raw: null };
+        }
+        if (/\bsentiment:\s*\**\s*positive\b/.test(lowerNote)) {
             return { category: 'positive', score, raw: null };
         }
+
+        // 2. Explicit negative heuristics before positive substring checks.
         if (
-            lowerNote.includes('sentiment: negative') ||
             lowerNote.includes('not interested') ||
             lowerNote.includes('dnd') ||
             lowerNote.includes('wrong number')
         ) {
             return { category: 'negative', score, raw: null };
         }
-        if (lowerNote.includes('sentiment: neutral') || lowerNote.includes('no_response') || lowerNote.includes('lead temperature: cold')) {
+
+        // 3. Strong positive heuristics (hot temperature / interested intent or emotion).
+        if (
+            lowerNote.includes('lead temperature: hot') ||
+            lowerNote.includes('intent: interested') ||
+            lowerNote.includes('emotions: interested')
+        ) {
+            return { category: 'positive', score, raw: null };
+        }
+
+        // 4. Neutral heuristics (warm without explicit positive intent stays neutral).
+        if (
+            lowerNote.includes('lead temperature: warm') ||
+            lowerNote.includes('lead temperature: cold') ||
+            lowerNote.includes('no_response') ||
+            lowerNote.includes('information_only') ||
+            lowerNote.includes('information only')
+        ) {
             return { category: 'neutral', score, raw: null };
         }
     }
@@ -201,7 +270,7 @@ function last10Digits(phone?: string | null): string {
 async function fetchSarvamCallsWithAttribution(filters: Pick<CampaignVoiceFilterParams, 'from' | 'to'>): Promise<CampaignVoiceCall[]> {
     let query = supabaseAdmin
         .from('vapi_call_logs')
-        .select('id, started_at, customer_phone, customer_name, duration_seconds, status, cost_usd, summary, recording_url, transcript, created_at, vapi_account, type')
+        .select('id, started_at, customer_phone, customer_name, duration_seconds, status, cost_usd, summary, recording_url, transcript, created_at, vapi_account, assistantId, type')
         .ilike('vapi_account', SARVAM_ACCOUNT)
         .order('started_at', { ascending: true })
         .limit(10000);
@@ -234,7 +303,7 @@ async function fetchSarvamCallsWithAttribution(filters: Pick<CampaignVoiceFilter
         phoneDigitsSet.size > 0
             ? supabaseAdmin
                 .from('outreach_leads')
-                .select('id, full_name, first_name, last_name, mobile_number, mobile_number_2, company_phone, company_name, campaign_id, campaign_key, assigned_lead')
+                .select('id, full_name, first_name, last_name, mobile_number, mobile_number_2, company_phone, company_name, campaign_id, campaign_key, assigned_lead, call_1_sentiment, call_2_sentiment, call_3_sentiment, call_1_note, call_2_note, call_3_note')
                 .or(
                     Array.from(phoneDigitsSet)
                         .map(d => [`mobile_number.ilike.%${d}`, `mobile_number_2.ilike.%${d}`, `company_phone.ilike.%${d}`].join(','))
@@ -281,9 +350,46 @@ function mapVapiRowToCall(r: any, lead: any | undefined, callNumber: 1 | 2 | 3, 
     const { campaignId, campaignKey, campaignName, color } = resolveCampaignInfo(rawCampaignId, lead?.campaign_key || null);
     const campaignAlias = resolveCampaignAliasFromMap(campaignId, campaignKey, aliasMap, lead?.assigned_lead);
 
-    const durationSeconds = r.duration_seconds ? Math.round(Number(r.duration_seconds)) : 0;
-    const { category, score, raw } = normalizeVoiceSentiment(null, r.summary);
+    const rawDuration = r.duration_seconds !== null && r.duration_seconds !== undefined ? Number(r.duration_seconds) : 0;
+    const durationSeconds = rawDuration > 0 ? Math.round(rawDuration) : 0;
+    const route = resolveSarvamAgentRoute(r.customer_phone);
+
+    const rawTouchSentiment =
+        callNumber === 1
+            ? lead?.call_1_sentiment
+            : callNumber === 2
+                ? lead?.call_2_sentiment
+                : callNumber === 3
+                    ? lead?.call_3_sentiment
+                    : null;
+    const leadSentimentRaw =
+        rawTouchSentiment !== null && rawTouchSentiment !== undefined && String(rawTouchSentiment).trim() !== ''
+            ? String(rawTouchSentiment).trim()
+            : null;
+
+    const rawTouchNote =
+        callNumber === 1
+            ? lead?.call_1_note
+            : callNumber === 2
+                ? lead?.call_2_note
+                : callNumber === 3
+                    ? lead?.call_3_note
+                    : null;
+    const touchNote =
+        rawTouchNote !== null && rawTouchNote !== undefined && String(rawTouchNote).trim() !== ''
+            ? String(rawTouchNote).trim()
+            : null;
+
+    const { category, score, raw } = normalizeVoiceSentiment(leadSentimentRaw, r.summary);
     const isPicked = isCallPickedUp(r.status, durationSeconds);
+
+    const storedCost = r.cost_usd !== null && r.cost_usd !== undefined ? Number(r.cost_usd) : null;
+    const computedCost =
+        storedCost !== null
+            ? storedCost
+            : rawDuration > 0
+                ? Math.round(((rawDuration / 60) * route.ratePerMinuteInr) * 100) / 100
+                : null;
 
     return {
         id: r.id,
@@ -306,13 +412,17 @@ function mapVapiRowToCall(r: any, lead: any | undefined, callNumber: 1 | 2 | 3, 
         rawSentiment: raw,
         sentimentScore: score,
         summary: r.summary || null,
-        note: null,
+        note: touchNote,
         recordingUrl: r.recording_url || null,
         transcript: r.transcript || null,
         isPickedUp: isPicked,
-        costUsd: r.cost_usd !== null && r.cost_usd !== undefined ? Number(r.cost_usd) : null,
+        costUsd: computedCost,
         source: 'sarvam',
         vapiCallId: r.id,
+        assistantId: r.assistantId || null,
+        agentPhone: route.agentPhone,
+        callRegion: route.region,
+        ratePerMinuteInr: route.ratePerMinuteInr,
         callType: r.type || null,
         isInbound: String(r.type || '').toLowerCase() === 'inboundphonecall',
     } satisfies CampaignVoiceCall;
@@ -351,7 +461,7 @@ export async function getCampaignVoiceCallByLeadId(leadId: string): Promise<{
     const [{ data: lead, error: leadErr }, aliasMap] = await Promise.all([
         supabaseAdmin
             .from('outreach_leads')
-            .select('id, full_name, first_name, last_name, mobile_number, mobile_number_2, company_phone, company_name, campaign_id, campaign_key, assigned_lead')
+            .select('id, full_name, first_name, last_name, mobile_number, mobile_number_2, company_phone, company_name, campaign_id, campaign_key, assigned_lead, call_1_sentiment, call_2_sentiment, call_3_sentiment, call_1_note, call_2_note, call_3_note')
             .eq('id', leadId)
             .maybeSingle(),
         getCampaignAliasMap(),
@@ -385,7 +495,7 @@ export async function getCampaignVoiceCallByLeadId(leadId: string): Promise<{
 
     const { data: rows, error } = await supabaseAdmin
         .from('vapi_call_logs')
-        .select('id, started_at, customer_phone, customer_name, duration_seconds, status, cost_usd, summary, recording_url, transcript, created_at, vapi_account, type')
+        .select('id, started_at, customer_phone, customer_name, duration_seconds, status, cost_usd, summary, recording_url, transcript, created_at, vapi_account, assistantId, type')
         .ilike('vapi_account', SARVAM_ACCOUNT)
         .or(orClauses)
         .order('started_at', { ascending: true })

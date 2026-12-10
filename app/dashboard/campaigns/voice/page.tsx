@@ -28,7 +28,7 @@ import {
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { CampaignLabel } from "@/components/dashboard/campaign-badge";
-import { CallDetailsModal } from "@/components/voice/call-details-modal";
+import { CallDetailsModal, buildCampaignCallModalData } from "@/components/voice/call-details-modal";
 import { formatDuration } from "@/lib/utils";
 import type { CampaignVoiceOverviewStats, CampaignVoiceCall } from "@/lib/services/campaign-voice";
 import { subDays, startOfDay, endOfDay } from "date-fns";
@@ -126,24 +126,7 @@ export default function CampaignVoiceOverviewPage() {
     const hasActiveFilters = selectedCampaigns.length > 0;
 
     const openCallDetails = (call: CampaignVoiceCall) => {
-        setSelectedCall({
-            id: call.vapiCallId || call.id,
-            leadId: call.leadId,
-            vapiCallId: call.vapiCallId,
-            type: call.isInbound ? 'inbound' : 'outbound',
-            name: call.leadName,
-            phone: call.phone,
-            startedAt: call.callDate,
-            durationSeconds: call.durationSeconds,
-            status: call.status,
-            cost: call.costUsd !== null && call.costUsd !== undefined ? `₹${call.costUsd.toLocaleString('en-IN', { maximumFractionDigits: 2, minimumFractionDigits: 2 })}` : 'N/A',
-            callSummary: call.summary,
-            audio_url: call.recordingUrl,
-            transcript: call.transcript,
-            note: call.note,
-            campaignName: call.campaignName,
-            callNumber: call.callNumber,
-        });
+        setSelectedCall(buildCampaignCallModalData(call));
         setModalOpen(true);
     };
 

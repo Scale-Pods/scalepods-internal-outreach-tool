@@ -15,8 +15,6 @@ import {
     ChevronLeft,
     ChevronRight,
     Play,
-    FileText,
-    Volume2,
     Calendar,
     Sparkles,
     Building,
@@ -32,7 +30,7 @@ import {
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { CampaignLabel } from "@/components/dashboard/campaign-badge";
-import { CallDetailsModal } from "@/components/voice/call-details-modal";
+import { CallDetailsModal, buildCampaignCallModalData } from "@/components/voice/call-details-modal";
 import { formatDuration } from "@/lib/utils";
 import type { CampaignVoiceCall } from "@/lib/services/campaign-voice";
 import { subDays, startOfDay, endOfDay } from "date-fns";
@@ -150,24 +148,7 @@ export default function CampaignVoiceCallLogsPage() {
     const totalPages = Math.ceil(totalCount / CALLS_PER_PAGE) || 1;
 
     const openCallDetails = (call: CampaignVoiceCall) => {
-        setSelectedCall({
-            id: call.vapiCallId || call.id,
-            leadId: call.leadId,
-            vapiCallId: call.vapiCallId,
-            type: call.isInbound ? 'inbound' : 'outbound',
-            name: call.leadName,
-            phone: call.phone,
-            startedAt: call.callDate,
-            durationSeconds: call.durationSeconds,
-            status: call.status,
-            cost: call.costUsd !== null && call.costUsd !== undefined ? `₹${call.costUsd.toLocaleString('en-IN', { maximumFractionDigits: 2, minimumFractionDigits: 2 })}` : 'N/A',
-            callSummary: call.summary,
-            audio_url: call.recordingUrl,
-            transcript: call.transcript,
-            note: call.note,
-            campaignName: call.campaignName,
-            callNumber: call.callNumber,
-        });
+        setSelectedCall(buildCampaignCallModalData(call));
         setModalOpen(true);
     };
 
@@ -404,8 +385,6 @@ export default function CampaignVoiceCallLogsPage() {
                                 <th className="px-4 py-3 text-center">Sentiment</th>
                                 <th className="px-4 py-3 text-center">Duration</th>
                                 <th className="px-4 py-3 text-center">Cost</th>
-                                <th className="px-4 py-3">Summary / Note</th>
-                                <th className="px-4 py-3 text-center">Artifacts</th>
                                 <th className="px-4 py-3">Call Date</th>
                                 <th className="px-4 py-3 text-right">Action</th>
                             </tr>
@@ -413,7 +392,7 @@ export default function CampaignVoiceCallLogsPage() {
                         <tbody className="divide-y divide-border">
                             {calls.length === 0 ? (
                                 <tr>
-                                    <td colSpan={13} className="px-4 py-12 text-center text-slate-400">
+                                    <td colSpan={11} className="px-4 py-12 text-center text-slate-400">
                                         No voice campaign calls found.
                                     </td>
                                 </tr>
@@ -503,30 +482,6 @@ export default function CampaignVoiceCallLogsPage() {
 
                                         <td className="px-4 py-3 text-center font-mono text-slate-700">
                                             {call.costUsd !== null && call.costUsd !== undefined ? `₹${call.costUsd.toLocaleString('en-IN', { maximumFractionDigits: 2, minimumFractionDigits: 2 })}` : 'N/A'}
-                                        </td>
-
-                                        <td className="px-4 py-3 max-w-[220px]">
-                                            <div className="text-[11px] text-slate-600 line-clamp-2" title={call.summary || call.note || ''}>
-                                                {call.summary || call.note || '—'}
-                                            </div>
-                                        </td>
-
-                                        <td className="px-4 py-3 text-center">
-                                            <div className="flex items-center justify-center gap-1.5">
-                                                {call.recordingUrl ? (
-                                                    <Badge className="h-5 px-1.5 bg-emerald-50 text-emerald-700 border-emerald-200 text-[9px] font-bold gap-1" title="Recording available">
-                                                        <Volume2 className="h-2.5 w-2.5" /> Audio
-                                                    </Badge>
-                                                ) : null}
-                                                {call.transcript ? (
-                                                    <Badge className="h-5 px-1.5 bg-cyan-50 text-cyan-700 border-cyan-200 text-[9px] font-bold gap-1" title="Transcript available">
-                                                        <FileText className="h-2.5 w-2.5" /> Text
-                                                    </Badge>
-                                                ) : null}
-                                                {!call.recordingUrl && !call.transcript && (
-                                                    <span className="text-slate-300 text-[10px]">—</span>
-                                                )}
-                                            </div>
                                         </td>
 
                                         <td className="px-4 py-3 text-slate-500 text-[11px] whitespace-nowrap">
