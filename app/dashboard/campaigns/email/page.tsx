@@ -12,10 +12,19 @@ import {
     DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
+    Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from "@/components/ui/select";
+import {
     Dialog, DialogContent, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
 import { SPLoader } from "@/components/sp-loader";
-import { CampaignLabel, InstantlyStatusBadge, campaignColorClasses } from "@/components/dashboard/campaign-badge";
+import {
+    CampaignLabel,
+    InstantlyStatusBadge,
+    ReplySentimentBadge,
+    REPLY_SENTIMENT_OPTIONS,
+    campaignColorClasses,
+} from "@/components/dashboard/campaign-badge";
 import { DateRangePicker } from "@/components/ui/date-range-picker";
 import { useCampaignDateRange } from "@/context/CampaignDateContext";
 import {
@@ -60,6 +69,8 @@ export default function CampaignEmailPage() {
     const [currentPage, setCurrentPage] = useState(1);
     const [campaignFilter, setCampaignFilter] = useState<string[]>([]);
     const [statusFilter, setStatusFilter] = useState<string[]>([]);
+    const [leadSentimentFilter, setLeadSentimentFilter] = useState<string>("all");
+    const [leadSortField, setLeadSortField] = useState<string>("last_contacted_desc");
     const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
 
     const fetchLeads = useCallback(async () => {
@@ -70,6 +81,8 @@ export default function CampaignEmailPage() {
             params.set('pageSize', String(LEADS_PER_PAGE));
             params.set('channel', 'email');
             if (searchQuery) params.set('search', searchQuery);
+            if (leadSentimentFilter && leadSentimentFilter !== 'all') params.set('replySentiment', leadSentimentFilter);
+            if (leadSortField && leadSortField !== 'last_contacted_desc') params.set('sortBy', leadSortField);
             if (fromIso) params.set('from', fromIso);
             if (toIso) params.set('to', toIso);
             campaignFilter.forEach(id => params.append('campaignId', id));
@@ -85,7 +98,7 @@ export default function CampaignEmailPage() {
         } finally {
             setLoading(false);
         }
-    }, [currentPage, searchQuery, campaignFilter, statusFilter, fromIso, toIso]);
+    }, [currentPage, searchQuery, campaignFilter, statusFilter, leadSentimentFilter, leadSortField, fromIso, toIso]);
 
     useEffect(() => { fetchLeads(); }, [fetchLeads]);
 
@@ -106,10 +119,16 @@ export default function CampaignEmailPage() {
         setStatusFilter(prev => prev.includes(value) ? prev.filter(v => v !== value) : [...prev, value]);
     };
 
-    const hasActiveFilters = campaignFilter.length > 0 || statusFilter.length > 0 || !!searchInput;
-    const resetFilters = () => { setCampaignFilter([]); setStatusFilter([]); setSearchInput(""); };
+    const hasActiveFilters = campaignFilter.length > 0 || statusFilter.length > 0 || !!searchInput || leadSentimentFilter !== 'all' || leadSortField !== 'last_contacted_desc';
+    const resetFilters = () => {
+        setCampaignFilter([]);
+        setStatusFilter([]);
+        setSearchInput("");
+        setLeadSentimentFilter("all");
+        setLeadSortField("last_contacted_desc");
+    };
 
-    useEffect(() => { setCurrentPage(1); }, [searchQuery, campaignFilter, statusFilter, fromIso, toIso]);
+    useEffect(() => { setCurrentPage(1); }, [searchQuery, campaignFilter, statusFilter, leadSentimentFilter, leadSortField, fromIso, toIso]);
 
     const totalPages = Math.ceil(totalCount / LEADS_PER_PAGE) || 1;
 
@@ -218,6 +237,31 @@ export default function CampaignEmailPage() {
                     </DropdownMenuContent>
                 </DropdownMenu>
 
+                <Select value={leadSentimentFilter} onValueChange={setLeadSentimentFilter}>
+                    <SelectTrigger className={`h-8 w-[180px] text-xs font-bold bg-white ${leadSentimentFilter !== 'all' ? 'border-emerald-300 bg-emerald-50/50 text-emerald-800' : 'border-border text-slate-700'}`}>
+                        <SelectValue placeholder="All Sentiments" />
+                    </SelectTrigger>
+                    <SelectContent>
+                        {REPLY_SENTIMENT_OPTIONS.map(opt => (
+                            <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                                {opt.label}
+                            </SelectItem>
+                        ))}
+                    </SelectContent>
+                </Select>
+
+                <Select value={leadSortField} onValueChange={setLeadSortField}>
+                    <SelectTrigger className="h-8 w-[185px] text-xs font-bold bg-white border-border text-slate-700">
+                        <SelectValue placeholder="Sort by" />
+                    </SelectTrigger>
+                    <SelectContent>
+                        <SelectItem value="last_contacted_desc" className="text-xs">Recent Activity</SelectItem>
+                        <SelectItem value="reply_sentiment_priority" className="text-xs">Sentiment (Priority)</SelectItem>
+                        <SelectItem value="reply_sentiment_asc" className="text-xs">Sentiment (A → Z)</SelectItem>
+                        <SelectItem value="reply_sentiment_desc" className="text-xs">Sentiment (Z → A)</SelectItem>
+                    </SelectContent>
+                </Select>
+
                 {hasActiveFilters && (
                     <Button variant="ghost" size="sm" onClick={resetFilters} className="h-8 gap-1 text-xs font-bold text-rose-600 hover:text-rose-700 hover:bg-rose-50 px-2">
                         <X className="h-3 w-3" /> Reset
@@ -237,13 +281,14 @@ export default function CampaignEmailPage() {
                                     <th className="px-3 py-2.5 text-center">Sequence Progress</th>
                                     <th className="px-3 py-2.5">Last Subject</th>
                                     <th className="px-3 py-2.5 text-center">Replied</th>
+                                    <th className="px-3 py-2.5">Reply Sentiment</th>
                                     <th className="px-3 py-2.5 text-center">Unsubscribed</th>
                                     <th className="px-3 py-2.5 text-center">Bounced</th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-border">
                                 {!loading && leads.length === 0 ? (
-                                    <tr><td colSpan={8} className="px-3 py-12 text-center text-slate-400 text-sm">No leads found.</td></tr>
+                                    <tr><td colSpan={9} className="px-3 py-12 text-center text-slate-400 text-sm">No leads found.</td></tr>
                                 ) : (
                                     leads.map((lead) => {
                                         const color = campaignColor(lead.campaignId);
@@ -274,6 +319,9 @@ export default function CampaignEmailPage() {
                                                 <td className="px-3 py-2 text-slate-500 text-[11px] max-w-[220px] truncate">{lead.lastEmailSubject || "—"}</td>
                                                 <td className="px-3 py-2 text-center">
                                                     {lead.emailReplied ? <Badge className="bg-cyan-100 text-cyan-700 hover:bg-cyan-100 border-none text-[9px] font-bold">YES ({lead.emailReplyCount})</Badge> : <span className="text-slate-300 text-[10px]">—</span>}
+                                                </td>
+                                                <td className="px-3 py-2">
+                                                    <ReplySentimentBadge sentiment={lead.replySentiment} showNone />
                                                 </td>
                                                 <td className="px-3 py-2 text-center">
                                                     {lead.unsubscribed ? <Badge className="bg-rose-100 text-rose-700 hover:bg-rose-100 border-none text-[9px] font-bold">YES</Badge> : <span className="text-slate-300 text-[10px]">—</span>}
@@ -369,6 +417,7 @@ function EmailDetail({
                         showUnassigned
                     />
                     <InstantlyStatusBadge status={instantlyStatus} />
+                    <ReplySentimentBadge sentiment={lead.replySentiment} />
                 </div>
             </div>
 

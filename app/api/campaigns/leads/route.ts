@@ -17,6 +17,11 @@ export async function GET(req: NextRequest) {
         const statusFilter = searchParams.getAll('status').filter(Boolean);
         const activeOnly = searchParams.get('activeOnly') === 'true';
         const enrichedOnly = searchParams.get('enrichedOnly') === 'true' || searchParams.get('is_enriched') === 'true';
+        const replySentiment = searchParams.get('replySentiment') || searchParams.get('sentiment') || undefined;
+        const sortByParam = searchParams.get('sortBy') || searchParams.get('sort') || undefined;
+        const sortBy = (['last_contacted_desc', 'reply_sentiment_priority', 'reply_sentiment_asc', 'reply_sentiment_desc'] as const).includes(sortByParam as any)
+            ? (sortByParam as 'last_contacted_desc' | 'reply_sentiment_priority' | 'reply_sentiment_asc' | 'reply_sentiment_desc')
+            : undefined;
         const { from, to } = resolveCampaignRangeFromParams(searchParams);
 
         const result = await getOutreachLeadsPage({
@@ -28,6 +33,8 @@ export async function GET(req: NextRequest) {
             statusFilter: statusFilter.length ? statusFilter : undefined,
             activeOnly,
             enrichedOnly,
+            replySentiment,
+            sortBy,
             from,
             to,
         });

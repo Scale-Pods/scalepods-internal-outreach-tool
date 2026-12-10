@@ -112,6 +112,7 @@ export interface OutreachLead {
     outreachChannels: OutreachChannel[];
 
     leadStatus: string | null;
+    replySentiment: string | null;
     emailStatus: string | null;
     whatsappStatus: string | null;
     voiceStatus: string | null;
@@ -152,6 +153,7 @@ export interface OutreachLeadListItem {
     customFields?: Record<string, any> | null;
     outreachChannels: OutreachChannel[];
     leadStatus: string | null;
+    replySentiment: string | null;
     whatsappStatus: string | null;
     voiceStatus: string | null;
     unsubscribed: boolean;
@@ -182,8 +184,29 @@ export interface OutreachLeadsPageFilters {
     activeOnly?: boolean;
     /** Filter to show only enriched leads (is_enriched = true) */
     enrichedOnly?: boolean;
+    /** Filter by outreach_leads.reply_sentiment ('all' | specific value | 'none' for IS NULL) */
+    replySentiment?: string;
+    /** Sort order for campaign leads */
+    sortBy?: 'last_contacted_desc' | 'reply_sentiment_priority' | 'reply_sentiment_asc' | 'reply_sentiment_desc';
     from?: string;
     to?: string;
+}
+
+const LEAD_REPLY_SENTIMENT_PRIORITY: Record<string, number> = {
+    positive: 1,
+    objection: 2,
+    human_review_required: 3,
+    ooo: 4,
+    wrong_person: 5,
+    no_longer_in_company: 6,
+    negative: 7,
+    unsub: 8,
+};
+
+function replySentimentRank(sentiment: string | null | undefined): number {
+    if (!sentiment) return 99;
+    const key = String(sentiment).trim().toLowerCase();
+    return LEAD_REPLY_SENTIMENT_PRIORITY[key] ?? 50;
 }
 
 // ── Supabase row -> normalized shape (full detail only) ────────────────────
@@ -252,6 +275,7 @@ function normalizeLead(row: any): OutreachLead {
         outreachChannels: Array.isArray(row.outreach_channels) ? row.outreach_channels : [],
 
         leadStatus: row.lead_status,
+        replySentiment: row.reply_sentiment ?? null,
         emailStatus: row.email_status,
         whatsappStatus: row.whatsapp_status,
         voiceStatus: row.voice_status,
@@ -316,6 +340,7 @@ function normalizeLeadListItem(row: any): OutreachLeadListItem {
         customFields,
         outreachChannels: Array.isArray(row.outreach_channels) ? row.outreach_channels : [],
         leadStatus: row.lead_status,
+        replySentiment: row.reply_sentiment ?? null,
         whatsappStatus: row.whatsapp_status,
         voiceStatus: row.voice_status,
         unsubscribed: !!row.unsubscribed,
@@ -333,7 +358,7 @@ function normalizeLeadListItem(row: any): OutreachLeadListItem {
 
 const EMAIL_LIST_COLUMNS = `
     id, full_name, email, mobile_number, linkedin_url, company_name, city, country,
-    campaign_id, campaign_key, outreach_channels, lead_status, whatsapp_status,
+    campaign_id, campaign_key, outreach_channels, lead_status, reply_sentiment, whatsapp_status,
     voice_status, unsubscribed, bounced, last_contacted_at, created_at,
     assigned_lead, is_enriched, custom_fields,
     email_status_1, email_status_2, email_status_3, email_status_4, email_status_5,
@@ -436,12 +461,21 @@ export async function getOutreachLeadsPage(filters: OutreachLeadsPageFilters = {
                 .is('email_reply', null);
 
             if (filters.campaignIds?.length) q = q.in('campaign_id', filters.campaignIds);
+            if (filters.replySentiment && filters.replySentiment !== 'all') {
+                if (filters.replySentiment === 'none') q = q.is('reply_sentiment', null);
+                else q = q.eq('reply_sentiment', filters.replySentiment);
+            }
             if (filters.search?.trim()) {
                 const s = filters.search.trim();
                 q = q.or(`full_name.ilike.%${s}%,email.ilike.%${s}%,mobile_number.ilike.%${s}%,company_name.ilike.%${s}%,assigned_lead.ilike.%${s}%`);
             }
 
             const startIndex = (page - 1) * pageSize;
+            if (filters.sortBy === 'reply_sentiment_asc' || filters.sortBy === 'reply_sentiment_priority') {
+                q = q.order('reply_sentiment', { ascending: true, nullsFirst: false });
+            } else if (filters.sortBy === 'reply_sentiment_desc') {
+                q = q.order('reply_sentiment', { ascending: false, nullsFirst: false });
+            }
             q = q.order('created_at', { ascending: false, nullsFirst: false })
                  .range(startIndex, startIndex + pageSize - 1);
 
@@ -497,7 +531,30 @@ export async function getOutreachLeadsPage(filters: OutreachLeadsPageFilters = {
             });
         }
 
-        enriched.sort((a, b) => b.latestEmailActivityMs - a.latestEmailActivityMs);
+        if (filters.replySentiment && filters.replySentiment !== 'all') {
+            if (filters.replySentiment === 'none') {
+                enriched = enriched.filter(({ item }) => !item.replySentiment);
+            } else {
+                const target = filters.replySentiment.toLowerCase();
+                enriched = enriched.filter(({ item }) => (item.replySentiment || '').toLowerCase() === target);
+            }
+        }
+
+        enriched.sort((a, b) => {
+            if (filters.sortBy === 'reply_sentiment_priority') {
+                const diff = replySentimentRank(a.item.replySentiment) - replySentimentRank(b.item.replySentiment);
+                if (diff !== 0) return diff;
+            } else if (filters.sortBy === 'reply_sentiment_asc' || filters.sortBy === 'reply_sentiment_desc') {
+                const sa = a.item.replySentiment || '';
+                const sb = b.item.replySentiment || '';
+                if (!sa && sb) return 1;
+                if (sa && !sb) return -1;
+                if (sa !== sb) {
+                    return filters.sortBy === 'reply_sentiment_asc' ? sa.localeCompare(sb) : sb.localeCompare(sa);
+                }
+            }
+            return b.latestEmailActivityMs - a.latestEmailActivityMs;
+        });
 
         const totalCount = enriched.length;
         const startIndex = (page - 1) * pageSize;
@@ -516,42 +573,103 @@ export async function getOutreachLeadsPage(filters: OutreachLeadsPageFilters = {
         };
     }
 
-    // Use direct Postgres query when date filtering is active, or enrichedOnly is requested,
-    // or for standard campaign lead listing (ensuring assigned_lead and is_enriched are always selected).
-    if (filters.from || filters.to || filters.enrichedOnly || (!filters.statusFilter?.length && !filters.activeOnly)) {
-        let q = supabaseAdmin
-            .from('outreach_leads')
-            .select(`
+    // Use direct Postgres query when date filtering is active, or enrichedOnly/replySentiment/sortBy is requested,
+    // or for standard campaign lead listing (ensuring assigned_lead, is_enriched, and reply_sentiment are always selected).
+    if (filters.from || filters.to || filters.enrichedOnly || (filters.replySentiment && filters.replySentiment !== 'all') || (filters.sortBy && filters.sortBy !== 'last_contacted_desc') || (!filters.statusFilter?.length && !filters.activeOnly)) {
+        const DIRECT_SELECT = `
                 id, full_name, email, mobile_number, linkedin_url, company_name, city, country,
-                campaign_id, campaign_key, outreach_channels, lead_status, whatsapp_status,
+                campaign_id, campaign_key, outreach_channels, lead_status, reply_sentiment, whatsapp_status,
                 voice_status, unsubscribed, bounced, last_contacted_at, created_at,
                 assigned_lead, is_enriched, custom_fields,
                 email_status_1, email_status_2, email_status_3, email_status_4, email_status_5,
                 email_status_6, email_status_7, email_status_8, email_status_9, email_status_10,
                 email_reply
-            `, { count: 'exact' });
+            `;
 
-        if (filters.enrichedOnly) {
-            q = q.eq('is_enriched', true);
-        }
-        if (filters.channel) {
-            q = q.contains('outreach_channels', JSON.stringify([filters.channel]));
-        }
-        if (filters.campaignIds?.length) {
-            q = q.in('campaign_id', filters.campaignIds);
-        }
-        if (filters.from) {
-            q = q.gte('last_contacted_at', filters.from);
-        }
-        if (filters.to) {
-            q = q.lte('last_contacted_at', filters.to);
-        }
-        if (filters.search?.trim()) {
-            const s = filters.search.trim();
-            q = q.or(`full_name.ilike.%${s}%,email.ilike.%${s}%,mobile_number.ilike.%${s}%,company_name.ilike.%${s}%,assigned_lead.ilike.%${s}%`);
-        }
+        const applyCommonLeadFilters = (q: any) => {
+            if (filters.enrichedOnly) q = q.eq('is_enriched', true);
+            if (filters.channel) q = q.contains('outreach_channels', JSON.stringify([filters.channel]));
+            if (filters.campaignIds?.length) q = q.in('campaign_id', filters.campaignIds);
+            if (filters.from) q = q.gte('last_contacted_at', filters.from);
+            if (filters.to) q = q.lte('last_contacted_at', filters.to);
+            if (filters.replySentiment && filters.replySentiment !== 'all') {
+                if (filters.replySentiment === 'none') q = q.is('reply_sentiment', null);
+                else q = q.eq('reply_sentiment', filters.replySentiment);
+            }
+            if (filters.search?.trim()) {
+                const s = filters.search.trim();
+                q = q.or(`full_name.ilike.%${s}%,email.ilike.%${s}%,mobile_number.ilike.%${s}%,company_name.ilike.%${s}%,assigned_lead.ilike.%${s}%`);
+            }
+            return q;
+        };
 
         const startIndex = (page - 1) * pageSize;
+
+        if (filters.sortBy === 'reply_sentiment_priority' && filters.replySentiment !== 'none') {
+            const nonNullQ = applyCommonLeadFilters(
+                supabaseAdmin.from('outreach_leads').select(DIRECT_SELECT, { count: 'exact' })
+            ).not('reply_sentiment', 'is', null)
+             .order('last_contacted_at', { ascending: false, nullsFirst: false })
+             .limit(2000);
+
+            const totalCountQ = applyCommonLeadFilters(
+                supabaseAdmin.from('outreach_leads').select('id', { count: 'exact', head: true })
+            );
+
+            const [{ data: classifiedRows, count: nonNullCount, error: classifiedErr }, { count: totalAllCount, error: countErr }, aliasMap] =
+                await Promise.all([nonNullQ, totalCountQ, getCampaignAliasMap()]);
+
+            if (classifiedErr) throw new Error(classifiedErr.message);
+            if (countErr) throw new Error(countErr.message);
+
+            const sortedClassified = (classifiedRows || []).slice().sort((a: any, b: any) => {
+                const diff = replySentimentRank(a.reply_sentiment) - replySentimentRank(b.reply_sentiment);
+                if (diff !== 0) return diff;
+                return parseEmailIsoMs(b.last_contacted_at) - parseEmailIsoMs(a.last_contacted_at);
+            });
+
+            const classifiedLen = sortedClassified.length;
+            let pageRows: any[] = [];
+
+            if (startIndex < classifiedLen) {
+                pageRows = sortedClassified.slice(startIndex, startIndex + pageSize);
+            }
+
+            if (pageRows.length < pageSize) {
+                const nullOffset = Math.max(0, startIndex - classifiedLen);
+                const remaining = pageSize - pageRows.length;
+                const nullQ = applyCommonLeadFilters(
+                    supabaseAdmin.from('outreach_leads').select(DIRECT_SELECT)
+                ).is('reply_sentiment', null)
+                 .order('last_contacted_at', { ascending: false, nullsFirst: false })
+                 .range(nullOffset, nullOffset + remaining - 1);
+
+                const { data: nullRows, error: nullErr } = await nullQ;
+                if (nullErr) throw new Error(nullErr.message);
+                pageRows = pageRows.concat(nullRows || []);
+            }
+
+            return {
+                data: pageRows.map(row => {
+                    const item = normalizeLeadListItem(row);
+                    item.campaignAlias = resolveCampaignAliasFromMap(item.campaignId, item.campaignKey, aliasMap, item.assignedLead);
+                    return item;
+                }),
+                totalCount: totalAllCount ?? nonNullCount ?? 0,
+                page,
+                pageSize,
+            };
+        }
+
+        let q = applyCommonLeadFilters(
+            supabaseAdmin.from('outreach_leads').select(DIRECT_SELECT, { count: 'exact' })
+        );
+
+        if (filters.sortBy === 'reply_sentiment_asc') {
+            q = q.order('reply_sentiment', { ascending: true, nullsFirst: false });
+        } else if (filters.sortBy === 'reply_sentiment_desc') {
+            q = q.order('reply_sentiment', { ascending: false, nullsFirst: false });
+        }
         q = q.order('last_contacted_at', { ascending: false, nullsFirst: false })
              .range(startIndex, startIndex + pageSize - 1);
 
@@ -559,7 +677,7 @@ export async function getOutreachLeadsPage(filters: OutreachLeadsPageFilters = {
         if (error) throw new Error(error.message);
 
         return {
-            data: (data || []).map(row => {
+            data: (data || []).map((row: any) => {
                 const item = normalizeLeadListItem(row);
                 item.campaignAlias = resolveCampaignAliasFromMap(item.campaignId, item.campaignKey, aliasMap, item.assignedLead);
                 return item;
@@ -605,7 +723,7 @@ export async function getOutreachLeadsPage(filters: OutreachLeadsPageFilters = {
         .from('outreach_leads')
         .select(`
             id, full_name, email, mobile_number, linkedin_url, company_name, city, country,
-            campaign_id, campaign_key, outreach_channels, lead_status, whatsapp_status,
+            campaign_id, campaign_key, outreach_channels, lead_status, reply_sentiment, whatsapp_status,
             voice_status, unsubscribed, bounced, last_contacted_at, created_at,
             assigned_lead, is_enriched, custom_fields,
             email_status_1, email_status_2, email_status_3, email_status_4, email_status_5,

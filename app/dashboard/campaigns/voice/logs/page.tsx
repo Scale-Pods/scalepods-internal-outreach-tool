@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef, Suspense } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -41,13 +41,21 @@ import { CallDetailsModal, buildCampaignCallModalData } from "@/components/voice
 import { formatDuration } from "@/lib/utils";
 import type { CampaignVoiceCall } from "@/lib/services/campaign-voice";
 import { subDays, startOfDay, endOfDay } from "date-fns";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCampaignDateRange } from "@/context/CampaignDateContext";
 
 const CALLS_PER_PAGE = 15;
 
-export default function CampaignVoiceCallLogsPage() {
+function parseStatusParam(raw: string | null): string {
+    if (!raw) return "all";
+    const lower = raw.trim().toLowerCase();
+    return lower === "no answer" ? "no_answer" : lower;
+}
+
+function CampaignVoiceCallLogsInner() {
     const router = useRouter();
+    const searchParams = useSearchParams();
+    const searchParamsKey = searchParams.toString();
 
     const { dateRange, setDateRange, fromIso, toIso } = useCampaignDateRange();
     const [calls, setCalls] = useState<CampaignVoiceCall[]>([]);
@@ -57,15 +65,25 @@ export default function CampaignVoiceCallLogsPage() {
     const [currentPage, setCurrentPage] = useState(1);
 
     const [campaignOptions, setCampaignOptions] = useState<{ id: string; name: string; alias?: string | null }[]>([]);
-    const [selectedCampaigns, setSelectedCampaigns] = useState<string[]>([]);
+    const [selectedCampaigns, setSelectedCampaigns] = useState<string[]>(() =>
+        searchParams.getAll('campaignId').filter(Boolean)
+    );
     const [callSlotFilter, setCallSlotFilter] = useState<string>("all"); // 'all' | '1' | '2' | '3'
-    const [sentimentFilter, setSentimentFilter] = useState<string>("all"); // 'all' | 'positive' | 'negative' | 'neutral' | 'unknown'
-    const [statusFilter, setStatusFilter] = useState<string>("all"); // 'all' | 'picked_up' | 'missed'
+    const [sentimentFilter, setSentimentFilter] = useState<string>(() =>
+        searchParams.get('sentiment')?.trim().toLowerCase() || "all"
+    ); // 'all' | 'positive' | 'negative' | 'neutral' | 'unknown'
+    const [statusFilter, setStatusFilter] = useState<string>(() =>
+        parseStatusParam(searchParams.get('status'))
+    ); // 'all' | 'picked_up' | 'voicemail' | 'no_answer' | 'busy' | 'missed' | 'not_picked_up'
     const [directionFilter, setDirectionFilter] = useState<string>("all"); // 'all' | 'inbound' | 'outbound'
     const [sortBy, setSortBy] = useState<string>("newest"); // 'newest' | 'oldest' | 'longest' | 'shortest' | 'highest_cost'
 
     const [selectedCall, setSelectedCall] = useState<any>(null);
     const [modalOpen, setModalOpen] = useState(false);
+
+    const fetchSeqRef = useRef(0);
+    const abortControllerRef = useRef<AbortController | null>(null);
+    const lastSearchParamsKeyRef = useRef(searchParamsKey);
 
     const fetchCampaignOptions = useCallback(async () => {
         try {
@@ -110,6 +128,11 @@ export default function CampaignVoiceCallLogsPage() {
     }, []);
 
     const fetchCalls = useCallback(async () => {
+        abortControllerRef.current?.abort();
+        const controller = new AbortController();
+        abortControllerRef.current = controller;
+        const seq = ++fetchSeqRef.current;
+
         setLoading(true);
         try {
             const params = new URLSearchParams();
@@ -125,29 +148,33 @@ export default function CampaignVoiceCallLogsPage() {
             if (toIso) params.set('to', toIso);
             selectedCampaigns.forEach(c => params.append('campaignId', c));
 
-            const res = await fetch(`/api/campaigns/voice/calls?${params.toString()}`);
+            const res = await fetch(`/api/campaigns/voice/calls?${params.toString()}`, {
+                signal: controller.signal,
+            });
             if (!res.ok) throw new Error("Failed to fetch calls");
             const json = await res.json();
+            if (seq !== fetchSeqRef.current) return;
             setCalls(json.data || []);
             setTotalCount(json.totalCount || 0);
-        } catch (err) {
+        } catch (err: any) {
+            if (err?.name === 'AbortError') return;
             console.error("Failed to fetch Campaign voice calls:", err);
         } finally {
-            setLoading(false);
+            if (seq === fetchSeqRef.current) {
+                setLoading(false);
+            }
         }
     }, [currentPage, searchInput, callSlotFilter, sentimentFilter, statusFilter, directionFilter, sortBy, fromIso, toIso, selectedCampaigns]);
 
     useEffect(() => {
-        if (typeof window === 'undefined') return;
-        const sp = new URLSearchParams(window.location.search);
-        const s = sp.get('status');
-        const sent = sp.get('sentiment');
-        if (s) {
-            const lower = s.toLowerCase();
-            setStatusFilter(lower === 'no answer' ? 'no_answer' : lower);
-        }
-        if (sent) setSentimentFilter(sent.toLowerCase());
-    }, []);
+        if (lastSearchParamsKeyRef.current === searchParamsKey) return;
+        lastSearchParamsKeyRef.current = searchParamsKey;
+        setStatusFilter(parseStatusParam(searchParams.get('status')));
+        setSentimentFilter(searchParams.get('sentiment')?.trim().toLowerCase() || 'all');
+        const cids = searchParams.getAll('campaignId').filter(Boolean);
+        setSelectedCampaigns(cids);
+        setCurrentPage(1);
+    }, [searchParams, searchParamsKey]);
 
     useEffect(() => {
         fetchCampaignOptions();
@@ -155,6 +182,9 @@ export default function CampaignVoiceCallLogsPage() {
 
     useEffect(() => {
         fetchCalls();
+        return () => {
+            abortControllerRef.current?.abort();
+        };
     }, [fetchCalls]);
 
     const handleDateUpdate = (range: any) => {
@@ -183,6 +213,10 @@ export default function CampaignVoiceCallLogsPage() {
         setSortBy("newest");
         setDateRange(undefined);
         setCurrentPage(1);
+        if (searchParamsKey) {
+            lastSearchParamsKeyRef.current = "";
+            router.replace('/dashboard/campaigns/voice/logs', { scroll: false });
+        }
     };
 
     const hasActiveFilters =
@@ -645,6 +679,14 @@ export default function CampaignVoiceCallLogsPage() {
                 call={selectedCall}
             />
         </div>
+    );
+}
+
+export default function CampaignVoiceCallLogsPage() {
+    return (
+        <Suspense fallback={<SPLoader />}>
+            <CampaignVoiceCallLogsInner />
+        </Suspense>
     );
 }
 

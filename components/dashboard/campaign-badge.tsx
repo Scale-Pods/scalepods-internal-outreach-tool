@@ -161,3 +161,88 @@ export function CampaignLabel({
         </div>
     );
 }
+
+export const REPLY_SENTIMENT_PRIORITY: Record<string, number> = {
+    positive: 1,
+    objection: 2,
+    human_review_required: 3,
+    ooo: 4,
+    wrong_person: 5,
+    no_longer_in_company: 6,
+    negative: 7,
+    unsub: 8,
+};
+
+export const REPLY_SENTIMENT_META: Record<string, { label: string; className: string }> = {
+    positive: {
+        label: "Positive",
+        className: "bg-emerald-50 text-emerald-700 border-emerald-200",
+    },
+    objection: {
+        label: "Objection",
+        className: "bg-amber-50 text-amber-700 border-amber-200",
+    },
+    human_review_required: {
+        label: "Needs Review",
+        className: "bg-violet-50 text-violet-700 border-violet-200",
+    },
+    ooo: {
+        label: "Out of Office",
+        className: "bg-amber-50 text-amber-700 border-amber-200",
+    },
+    wrong_person: {
+        label: "Wrong Person",
+        className: "bg-amber-50 text-amber-700 border-amber-200",
+    },
+    no_longer_in_company: {
+        label: "Left Company",
+        className: "bg-rose-50 text-rose-700 border-rose-200",
+    },
+    negative: {
+        label: "Negative",
+        className: "bg-rose-50 text-rose-700 border-rose-200",
+    },
+    unsub: {
+        label: "Unsubscribed",
+        className: "bg-rose-50 text-rose-700 border-rose-200",
+    },
+};
+
+export const REPLY_SENTIMENT_OPTIONS: { value: string; label: string }[] = [
+    { value: "all", label: "All Sentiments" },
+    { value: "positive", label: "Positive" },
+    { value: "negative", label: "Negative" },
+    { value: "ooo", label: "Out of Office (OOO)" },
+    { value: "unsub", label: "Unsubscribed" },
+    { value: "no_longer_in_company", label: "No Longer in Company" },
+    { value: "wrong_person", label: "Wrong Person" },
+    { value: "objection", label: "Objection" },
+    { value: "human_review_required", label: "Needs Review" },
+    { value: "none", label: "Unclassified / None" },
+];
+
+export function ReplySentimentBadge({
+    sentiment,
+    showNone = false,
+    className = "",
+}: {
+    sentiment: string | null | undefined;
+    showNone?: boolean;
+    className?: string;
+}) {
+    const key = sentiment ? String(sentiment).trim().toLowerCase() : "";
+    if (!key) {
+        return showNone ? <span className="text-slate-300 text-xs">—</span> : null;
+    }
+    const meta = REPLY_SENTIMENT_META[key];
+    return (
+        <Badge
+            variant="outline"
+            className={`text-[9px] uppercase font-bold px-1.5 py-0.5 whitespace-nowrap ${
+                meta ? meta.className : "bg-slate-100 text-slate-600 border-slate-200"
+            } ${className}`}
+        >
+            {meta ? meta.label : key.replace(/_/g, " ")}
+        </Badge>
+    );
+}

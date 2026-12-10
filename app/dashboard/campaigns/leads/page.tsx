@@ -15,10 +15,18 @@ import {
     DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
+    Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from "@/components/ui/select";
+import {
     Dialog, DialogContent, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
 import { SPLoader } from "@/components/sp-loader";
-import { CampaignLabel, campaignColorClasses } from "@/components/dashboard/campaign-badge";
+import {
+    CampaignLabel,
+    ReplySentimentBadge,
+    REPLY_SENTIMENT_OPTIONS,
+    campaignColorClasses,
+} from "@/components/dashboard/campaign-badge";
 import { DateRangePicker } from "@/components/ui/date-range-picker";
 import { useCampaignDateRange } from "@/context/CampaignDateContext";
 import {
@@ -59,6 +67,8 @@ function LeadsPageInner() {
     const [currentPage, setCurrentPage] = useState(1);
     const [campaignFilter, setCampaignFilter] = useState<string[]>([]);
     const [enrichedOnly, setEnrichedOnly] = useState(false);
+    const [leadSentimentFilter, setLeadSentimentFilter] = useState<string>("all");
+    const [leadSortField, setLeadSortField] = useState<string>("last_contacted_desc");
     const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
     const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
     const [sendingToEnrichment, setSendingToEnrichment] = useState(false);
@@ -77,6 +87,8 @@ function LeadsPageInner() {
             params.set('pageSize', String(LEADS_PER_PAGE));
             if (searchQuery) params.set('search', searchQuery);
             if (enrichedOnly) params.set('enrichedOnly', 'true');
+            if (leadSentimentFilter && leadSentimentFilter !== 'all') params.set('replySentiment', leadSentimentFilter);
+            if (leadSortField && leadSortField !== 'last_contacted_desc') params.set('sortBy', leadSortField);
             if (fromIso) params.set('from', fromIso);
             if (toIso) params.set('to', toIso);
             campaignFilter.forEach(id => params.append('campaignId', id));
@@ -91,7 +103,7 @@ function LeadsPageInner() {
         } finally {
             setLoading(false);
         }
-    }, [currentPage, searchQuery, campaignFilter, enrichedOnly, fromIso, toIso]);
+    }, [currentPage, searchQuery, campaignFilter, enrichedOnly, leadSentimentFilter, leadSortField, fromIso, toIso]);
 
     useEffect(() => { fetchLeads(); }, [fetchLeads]);
 
@@ -120,19 +132,21 @@ function LeadsPageInner() {
         setCampaignFilter(prev => prev.includes(value) ? prev.filter(v => v !== value) : [...prev, value]);
     };
 
-    const hasActiveFilters = campaignFilter.length > 0 || !!searchInput || enrichedOnly;
+    const hasActiveFilters = campaignFilter.length > 0 || !!searchInput || enrichedOnly || leadSentimentFilter !== 'all' || leadSortField !== 'last_contacted_desc';
 
     const resetFilters = () => {
         setCampaignFilter([]);
         setSearchInput("");
         setEnrichedOnly(false);
+        setLeadSentimentFilter("all");
+        setLeadSortField("last_contacted_desc");
     };
 
-    useEffect(() => { setCurrentPage(1); }, [searchQuery, campaignFilter, enrichedOnly, fromIso, toIso]);
+    useEffect(() => { setCurrentPage(1); }, [searchQuery, campaignFilter, enrichedOnly, leadSentimentFilter, leadSortField, fromIso, toIso]);
 
     // Clear selection only when the result set itself changes — not on page
     // change, so selections persist across pagination.
-    useEffect(() => { setSelectedIds(new Set()); }, [searchQuery, campaignFilter, enrichedOnly]);
+    useEffect(() => { setSelectedIds(new Set()); }, [searchQuery, campaignFilter, enrichedOnly, leadSentimentFilter]);
 
     useEffect(() => {
         if (toast.show) {
@@ -295,6 +309,31 @@ function LeadsPageInner() {
                     Enriched Leads Only {enrichedOnly && "✓"}
                 </Button>
 
+                <Select value={leadSentimentFilter} onValueChange={setLeadSentimentFilter}>
+                    <SelectTrigger className={`h-8 w-[180px] text-xs font-bold bg-white ${leadSentimentFilter !== 'all' ? 'border-emerald-300 bg-emerald-50/50 text-emerald-800' : 'border-border text-slate-700'}`}>
+                        <SelectValue placeholder="All Sentiments" />
+                    </SelectTrigger>
+                    <SelectContent>
+                        {REPLY_SENTIMENT_OPTIONS.map(opt => (
+                            <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                                {opt.label}
+                            </SelectItem>
+                        ))}
+                    </SelectContent>
+                </Select>
+
+                <Select value={leadSortField} onValueChange={setLeadSortField}>
+                    <SelectTrigger className="h-8 w-[185px] text-xs font-bold bg-white border-border text-slate-700">
+                        <SelectValue placeholder="Sort by" />
+                    </SelectTrigger>
+                    <SelectContent>
+                        <SelectItem value="last_contacted_desc" className="text-xs">Recent Activity</SelectItem>
+                        <SelectItem value="reply_sentiment_priority" className="text-xs">Sentiment (Priority)</SelectItem>
+                        <SelectItem value="reply_sentiment_asc" className="text-xs">Sentiment (A → Z)</SelectItem>
+                        <SelectItem value="reply_sentiment_desc" className="text-xs">Sentiment (Z → A)</SelectItem>
+                    </SelectContent>
+                </Select>
+
                 {hasActiveFilters && (
                     <Button variant="ghost" size="sm" onClick={resetFilters} className="h-8 gap-1 text-xs font-bold text-rose-600 hover:text-rose-700 hover:bg-rose-50 px-2">
                         <X className="h-3 w-3" /> Reset
@@ -343,6 +382,7 @@ function LeadsPageInner() {
                                     <th className="px-3 py-2.5">Email</th>
                                     <th className="px-3 py-2.5">LinkedIn</th>
                                     <th className="px-3 py-2.5">Lead Status</th>
+                                    <th className="px-3 py-2.5">Reply Sentiment</th>
                                     <th className="px-3 py-2.5 text-center"><Mail className="h-3 w-3 inline" /> Email</th>
                                     <th className="px-3 py-2.5 text-center"><MessageCircle className="h-3 w-3 inline" /> WhatsApp</th>
                                     <th className="px-3 py-2.5 text-center"><Mic className="h-3 w-3 inline" /> Voice</th>
@@ -352,7 +392,7 @@ function LeadsPageInner() {
                             </thead>
                             <tbody className="divide-y divide-border">
                                 {!loading && leads.length === 0 ? (
-                                    <tr><td colSpan={12} className="px-3 py-12 text-center text-slate-400 text-sm">No leads found.</td></tr>
+                                    <tr><td colSpan={13} className="px-3 py-12 text-center text-slate-400 text-sm">No leads found.</td></tr>
                                 ) : (
                                     leads.map((lead) => {
                                         const color = campaignColor(lead.campaignId);
@@ -411,6 +451,9 @@ function LeadsPageInner() {
                                                             {lead.leadStatus}
                                                         </Badge>
                                                     ) : "—"}
+                                                </td>
+                                                <td className="px-3 py-2">
+                                                    <ReplySentimentBadge sentiment={lead.replySentiment} showNone />
                                                 </td>
                                                 <td className="px-3 py-2 text-center">
                                                     {lead.emailSentCount > 0 ? (
@@ -526,6 +569,12 @@ function LeadDetail({ leadId }: { leadId: string }) {
                 <DetailField label="Location" value={[lead.city, lead.state, lead.country].filter(Boolean).join(", ") || null} />
                 <DetailField label="Assigned Lead" value={lead.assignedLead} />
                 <DetailField label="Lead Status" value={lead.leadStatus} />
+                <div>
+                    <span className="text-[10px] font-bold text-slate-400 uppercase block">Reply Sentiment</span>
+                    <div className="mt-1">
+                        <ReplySentimentBadge sentiment={lead.replySentiment} showNone />
+                    </div>
+                </div>
                 <DetailField label="LinkedIn" value={lead.linkedinUrl} isLink />
                 <DetailField
                     label="Enriched"
