@@ -22,6 +22,7 @@ import {
     Frown,
     Radio,
     PhoneIncoming,
+    Voicemail,
 } from "lucide-react";
 import {
     ResponsiveContainer,
@@ -261,7 +262,7 @@ export default function CampaignVoiceAnalyticsPage() {
             </div>
 
             {/* Top KPI Cards Row */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-7 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-8 gap-3">
                 <Card className="border-border shadow-xs bg-white p-4">
                     <div className="flex items-center justify-between text-xs text-slate-500 font-semibold uppercase">
                         <span>Total Calls</span>
@@ -292,7 +293,18 @@ export default function CampaignVoiceAnalyticsPage() {
                     <div className="text-2xl font-bold text-emerald-600 mt-2">
                         {stats?.pickupRate ?? 0}%
                     </div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">{stats?.callsPickedUp ?? 0} answered</div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">{stats?.callsPickedUp ?? 0} live · excl. voicemail</div>
+                </Card>
+
+                <Card className="border-border shadow-xs bg-white p-4">
+                    <div className="flex items-center justify-between text-xs text-slate-500 font-semibold uppercase">
+                        <span>Voicemails</span>
+                        <Voicemail className="h-4 w-4 text-amber-600" />
+                    </div>
+                    <div className="text-2xl font-bold text-amber-600 mt-2">
+                        {stats?.voicemailCalls ?? 0}
+                    </div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">{stats?.voicemailRate ?? 0}% of total</div>
                 </Card>
 
                 <Card className="border-border shadow-xs bg-white p-4">
@@ -327,9 +339,11 @@ export default function CampaignVoiceAnalyticsPage() {
                         <Clock className="h-4 w-4 text-indigo-500" />
                     </div>
                     <div className="text-2xl font-bold text-slate-900 mt-2">
-                        {formatDuration(stats?.avgDurationSeconds || 0)}
+                        {formatDuration(stats?.avgPickedUpDurationSeconds || stats?.avgDurationSeconds || 0)}
                     </div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">Per call average</div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">
+                        Live avg (all: {formatDuration(stats?.avgDurationSeconds || 0)})
+                    </div>
                 </Card>
 
                 <Card className="border-border shadow-xs bg-white p-4">
@@ -643,46 +657,93 @@ export default function CampaignVoiceAnalyticsPage() {
                             Answered versus unanswered calls across voice outreach campaigns
                         </CardDescription>
                     </CardHeader>
-                    <CardContent className="pt-4">
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                            <div className="p-4 rounded-xl border border-cyan-200 bg-cyan-50/40">
+                    <CardContent className="pt-4 space-y-5">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+                            <div className="p-3.5 rounded-xl border border-emerald-200 bg-emerald-50/40">
                                 <div className="flex items-center justify-between">
-                                    <span className="text-xs font-semibold text-cyan-800">Picked Up / Completed</span>
-                                    <CheckCircle2 className="h-4 w-4 text-cyan-600" />
+                                    <span className="text-xs font-semibold text-emerald-800">Picked Up (Live)</span>
+                                    <CheckCircle2 className="h-4 w-4 text-emerald-600" />
                                 </div>
-                                <p className="text-2xl font-bold text-cyan-900 mt-2">{stats?.callsPickedUp ?? 0}</p>
-                                <p className="text-[11px] text-cyan-700 mt-0.5">{stats?.pickupRate ?? 0}% connected rate</p>
+                                <p className="text-2xl font-bold text-emerald-900 mt-1.5">{stats?.callsPickedUp ?? 0}</p>
+                                <p className="text-[11px] text-emerald-700 mt-0.5">{stats?.pickupRate ?? 0}% · excl. voicemail</p>
                             </div>
 
-                            <div className="p-4 rounded-xl border border-rose-200 bg-rose-50/40">
+                            <div className="p-3.5 rounded-xl border border-amber-200 bg-amber-50/40">
                                 <div className="flex items-center justify-between">
-                                    <span className="text-xs font-semibold text-rose-800">Missed / Unanswered</span>
+                                    <span className="text-xs font-semibold text-amber-800">Voicemail</span>
+                                    <Voicemail className="h-4 w-4 text-amber-600" />
+                                </div>
+                                <p className="text-2xl font-bold text-amber-900 mt-1.5">{stats?.voicemailCalls ?? 0}</p>
+                                <p className="text-[11px] text-amber-700 mt-0.5">{stats?.voicemailRate ?? 0}% hit voicemail</p>
+                            </div>
+
+                            <div className="p-3.5 rounded-xl border border-rose-200 bg-rose-50/40">
+                                <div className="flex items-center justify-between">
+                                    <span className="text-xs font-semibold text-rose-800">Unanswered / Timeout</span>
                                     <PhoneOff className="h-4 w-4 text-rose-600" />
                                 </div>
-                                <p className="text-2xl font-bold text-rose-900 mt-2">{stats?.callsMissed ?? 0}</p>
+                                <p className="text-2xl font-bold text-rose-900 mt-1.5">{stats?.callsMissed ?? 0}</p>
                                 <p className="text-[11px] text-rose-700 mt-0.5">
-                                    {stats && stats.totalCalls > 0 ? Math.round((stats.callsMissed / stats.totalCalls) * 100) : 0}% missed rate
+                                    {stats?.noAnswerCalls ?? 0} No answer · {stats?.busyCalls ?? 0} Busy
                                 </p>
                             </div>
 
-                            <div className="p-4 rounded-xl border border-indigo-200 bg-indigo-50/40">
+                            <div className="p-3.5 rounded-xl border border-indigo-200 bg-indigo-50/40">
                                 <div className="flex items-center justify-between">
                                     <span className="text-xs font-semibold text-indigo-800">Inbound Received</span>
                                     <PhoneIncoming className="h-4 w-4 text-indigo-600" />
                                 </div>
-                                <p className="text-2xl font-bold text-indigo-900 mt-2">{stats?.inboundCalls ?? 0}</p>
+                                <p className="text-2xl font-bold text-indigo-900 mt-1.5">{stats?.inboundCalls ?? 0}</p>
                                 <p className="text-[11px] text-indigo-700 mt-0.5">
-                                    {stats?.inboundRate ?? 0}% of all calls · {stats?.outboundCalls ?? 0} outbound
+                                    {stats?.inboundRate ?? 0}% · {stats?.outboundCalls ?? 0} outbound
                                 </p>
                             </div>
                         </div>
 
-                        <div className="mt-5 p-3.5 rounded-lg border border-slate-200 bg-slate-50/60 text-xs text-slate-600">
-                            <p className="font-semibold text-slate-800 mb-1">Cadence Optimization Tip:</p>
-                            <p>
-                                Leads not reached on Call 1 will automatically queue for Call 2 according to your campaign cadence delays.
-                                Reachability peaks during mid-day business hours.
-                            </p>
+                        {/* Outcome Breakdown Bars */}
+                        <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/60 space-y-2.5">
+                            <div className="flex items-center justify-between text-xs">
+                                <span className="font-bold text-slate-800">Call Outcome Breakdown</span>
+                                <span className="text-[11px] text-slate-500">Sorted by call volume</span>
+                            </div>
+                            {(!stats?.outcomeBreakdown || stats.outcomeBreakdown.length === 0) ? (
+                                <p className="text-xs text-slate-400">No outcomes recorded.</p>
+                            ) : (
+                                <div className="space-y-2">
+                                    {stats.outcomeBreakdown.map(o => {
+                                        const pct = stats.totalCalls > 0 ? Math.round((o.count / stats.totalCalls) * 1000) / 10 : 0;
+                                        return (
+                                            <div key={o.status} className="space-y-1">
+                                                <div className="flex items-center justify-between text-xs">
+                                                    <span className="font-semibold text-slate-700 flex items-center gap-1.5">
+                                                        {o.status}
+                                                        <span className={`text-[9px] font-bold px-1.5 py-0 rounded border ${
+                                                            o.pickedUp
+                                                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                                                : o.voicemail
+                                                                    ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                                                    : 'bg-slate-100 text-slate-600 border-slate-200'
+                                                        }`}>
+                                                            {o.pickedUp ? 'Picked Up' : o.voicemail ? 'Voicemail' : 'Unanswered'}
+                                                        </span>
+                                                    </span>
+                                                    <span className="font-bold text-slate-900">
+                                                        {o.count} <span className="text-[11px] font-normal text-slate-500">({pct}%)</span>
+                                                    </span>
+                                                </div>
+                                                <div className="w-full h-1.5 bg-slate-200/80 rounded-full overflow-hidden">
+                                                    <div
+                                                        className={`h-full rounded-full ${
+                                                            o.pickedUp ? 'bg-emerald-500' : o.voicemail ? 'bg-amber-400' : 'bg-slate-400'
+                                                        }`}
+                                                        style={{ width: `${pct}%` }}
+                                                    />
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            )}
                         </div>
                     </CardContent>
                 </Card>

@@ -355,7 +355,7 @@ export function CallDetailsModal({ open, onOpenChange, call, isPublic = false }:
                         </div>
 
                         {/* Metric Tiles */}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+                        <div className={`grid grid-cols-1 sm:grid-cols-3 ${(displayCall.llm_price > 0 || displayCall.metadata?.charging?.llm_price > 0) ? 'md:grid-cols-4' : ''} gap-3`}>
                             <div className="rounded-xl border border-slate-200/80 bg-white px-3.5 py-2.5">
                                 <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mb-1">Duration</p>
                                 <div className="flex items-center gap-1.5">
@@ -387,28 +387,7 @@ export function CallDetailsModal({ open, onOpenChange, call, isPublic = false }:
                                 )}
                             </div>
 
-                            {(assistantRegion || assistantNumber !== "Unknown") ? (
-                                <div className="rounded-xl border border-slate-200/80 bg-white px-3.5 py-2.5">
-                                    <div className="flex items-center justify-between gap-1.5 mb-1">
-                                        <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Agent Number</p>
-                                        {assistantRegion && (
-                                            <Badge
-                                                variant="outline"
-                                                className={`text-[9px] font-bold px-1.5 py-0 leading-tight ${
-                                                    assistantRegion.includes('Indian')
-                                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                                        : 'bg-indigo-50 text-indigo-700 border-indigo-200'
-                                                }`}
-                                            >
-                                                {assistantRegion.replace(' Number', '')}
-                                            </Badge>
-                                        )}
-                                    </div>
-                                    <span className="text-xs font-mono font-bold text-slate-800 block truncate">
-                                        {assistantNumber !== "Unknown" ? assistantNumber : assistantRegion}
-                                    </span>
-                                </div>
-                            ) : (displayCall.llm_price > 0 || displayCall.metadata?.charging?.llm_price > 0) ? (
+                            {(displayCall.llm_price > 0 || displayCall.metadata?.charging?.llm_price > 0) && (
                                 <div className="rounded-xl border border-slate-200/80 bg-white px-3.5 py-2.5">
                                     <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mb-1">LLM Cost</p>
                                     <span className="text-sm font-bold text-slate-900 block">
@@ -418,7 +397,7 @@ export function CallDetailsModal({ open, onOpenChange, call, isPublic = false }:
                                         Total: ${(displayCall.llm_price || displayCall.metadata?.charging?.llm_price || 0).toFixed(4)}
                                     </span>
                                 </div>
-                            ) : null}
+                            )}
                         </div>
                     </div>
 

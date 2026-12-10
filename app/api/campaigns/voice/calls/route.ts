@@ -14,6 +14,10 @@ export async function GET(req: NextRequest) {
         const status = searchParams.get('status') || undefined;
         const sentiment = searchParams.get('sentiment') || undefined;
         const direction = searchParams.get('direction') || undefined;
+        const sortParam = searchParams.get('sort') || undefined;
+        const sort = (['newest', 'oldest', 'longest', 'shortest', 'highest_cost'] as const).includes(sortParam as any)
+            ? (sortParam as 'newest' | 'oldest' | 'longest' | 'shortest' | 'highest_cost')
+            : undefined;
         const callNumberParam = searchParams.get('callNumber');
         const callNumber = callNumberParam ? parseInt(callNumberParam, 10) : undefined;
         const campaignIds = searchParams.getAll('campaignId');
@@ -27,6 +31,7 @@ export async function GET(req: NextRequest) {
             status,
             sentiment,
             direction,
+            sort,
             callNumber,
             campaignIds: campaignIds.length > 0 ? campaignIds : undefined,
         });

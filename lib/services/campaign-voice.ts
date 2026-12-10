@@ -53,8 +53,9 @@ export interface CampaignVoiceFilterParams {
     from?: string;
     to?: string;
     status?: string;
-    sentiment?: string; // 'all' | 'positive' | 'negative' | 'neutral'
+    sentiment?: string; // 'all' | 'positive' | 'negative' | 'neutral' | 'unknown'
     direction?: string; // 'all' | 'inbound' | 'outbound'
+    sort?: 'newest' | 'oldest' | 'longest' | 'shortest' | 'highest_cost';
     page?: number;
     pageSize?: number;
     callNumber?: number; // 1 | 2 | 3
@@ -98,19 +99,30 @@ export interface CampaignVoiceOverviewStats {
     totalCalls: number;
     uniqueLeadsContacted: number;
     callsPickedUp: number;
+    voicemailCalls: number;
     callsMissed: number;
+    noAnswerCalls: number;
+    busyCalls: number;
     positiveSentimentCalls: number;
     negativeSentimentCalls: number;
     neutralSentimentCalls: number;
     totalDurationSeconds: number;
     avgDurationSeconds: number;
+    avgPickedUpDurationSeconds: number;
     totalCostUsd: number | null;
     pickupRate: number; // percentage
+    voicemailRate: number; // percentage
     completionRate: number; // percentage
     inboundCalls: number;
     outboundCalls: number;
     inboundPickedUp: number;
     inboundRate: number; // percentage
+    outcomeBreakdown: {
+        status: string;
+        count: number;
+        pickedUp: boolean;
+        voicemail: boolean;
+    }[];
     campaignBreakdown: {
         campaignId: string;
         campaignName: string;
@@ -140,17 +152,39 @@ export interface CampaignVoiceOverviewStats {
     }[];
 }
 
-/** Determines if call was picked up / connected */
-export function isCallPickedUp(status?: string | null, durationSeconds: number = 0, replyTrack?: string | null): boolean {
-    if (replyTrack && String(replyTrack).toLowerCase().includes('picked')) return true;
+export function classifyUnpickedStatus(status?: string | null): 'voicemail' | 'no_answer' | 'busy' | 'failed' | null {
     const s = String(status || '').toLowerCase().trim();
-    if (s.includes('no_answer') || s.includes('no-answer') || s.includes('failed') || s.includes('busy') || s.includes('voicemail') || s.includes('did-not-answer') || s.includes('cancelled')) {
+    if (!s) return null;
+    if (s.includes('voicemail')) return 'voicemail';
+    if (
+        s.includes('no answer') ||
+        s.includes('no_answer') ||
+        s.includes('no-answer') ||
+        s.includes('did-not-answer') ||
+        s.includes('did not answer') ||
+        s.includes('ring timeout') ||
+        s.includes('ring_timeout') ||
+        s.includes('timeout')
+    ) {
+        return 'no_answer';
+    }
+    if (s.includes('busy')) return 'busy';
+    if (s.includes('failed') || s.includes('cancelled') || s.includes('canceled')) return 'failed';
+    return null;
+}
+
+/**
+ * Determines if a call was picked up by a live human.
+ * Voicemail, no-answer / ring-timeout, busy, failed, and 0s calls are NEVER counted as picked up.
+ */
+export function isCallPickedUp(status?: string | null, durationSeconds: number = 0, replyTrack?: string | null): boolean {
+    if (classifyUnpickedStatus(status) !== null) {
         return false;
     }
-    if (s.includes('interested') || s.includes('completed') || s.includes('connected') || s.includes('answered') || s.includes('in-progress')) {
-        return true;
-    }
-    return durationSeconds >= 15;
+    if (replyTrack && String(replyTrack).toLowerCase().includes('picked')) return true;
+    if (durationSeconds > 0) return true;
+    const s = String(status || '').toLowerCase().trim();
+    return s.includes('completed') || s.includes('connected') || s.includes('answered') || s.includes('in-progress');
 }
 
 /** Extracts numeric confidence score from text if explicitly present, e.g. "(0.80)" or "sentiment: positive (0.85)" */
@@ -381,7 +415,7 @@ function mapVapiRowToCall(r: any, lead: any | undefined, callNumber: 1 | 2 | 3, 
             : null;
 
     const { category, score, raw } = normalizeVoiceSentiment(leadSentimentRaw, r.summary);
-    const isPicked = isCallPickedUp(r.status, durationSeconds);
+    const isPicked = isCallPickedUp(r.status, rawDuration);
 
     const storedCost = r.cost_usd !== null && r.cost_usd !== undefined ? Number(r.cost_usd) : null;
     const computedCost =
@@ -546,9 +580,14 @@ export function filterCampaignVoiceCalls(calls: CampaignVoiceCall[], filters: Ca
 
         if (filters.status && filters.status !== 'all') {
             const s = filters.status.toLowerCase();
+            const unpickedKind = classifyUnpickedStatus(c.status);
             if (s === 'picked_up' && !c.isPickedUp) return false;
-            if (s === 'missed' && c.isPickedUp) return false;
-            if (s !== 'picked_up' && s !== 'missed' && !c.status.toLowerCase().includes(s)) return false;
+            else if (s === 'voicemail' && unpickedKind !== 'voicemail') return false;
+            else if (s === 'no_answer' && unpickedKind !== 'no_answer') return false;
+            else if (s === 'busy' && unpickedKind !== 'busy') return false;
+            else if (s === 'missed' && (c.isPickedUp || unpickedKind === 'voicemail')) return false;
+            else if (s === 'not_picked_up' && c.isPickedUp) return false;
+            else if (!['picked_up', 'voicemail', 'no_answer', 'busy', 'missed', 'not_picked_up'].includes(s) && !c.status.toLowerCase().includes(s)) return false;
         }
 
         if (filters.sentiment && filters.sentiment !== 'all') {
@@ -571,17 +610,22 @@ export function filterCampaignVoiceCalls(calls: CampaignVoiceCall[], filters: Ca
 function computeOverviewStats(filtered: CampaignVoiceCall[]): CampaignVoiceOverviewStats {
     let totalCalls = filtered.length;
     let callsPickedUp = 0;
+    let voicemailCalls = 0;
     let callsMissed = 0;
+    let noAnswerCalls = 0;
+    let busyCalls = 0;
     let positiveSentimentCalls = 0;
     let negativeSentimentCalls = 0;
     let neutralSentimentCalls = 0;
     let totalDurationSeconds = 0;
+    let pickedUpDurationSeconds = 0;
     let hasCostData = false;
     let totalCostUsd = 0;
     let inboundCalls = 0;
     let inboundPickedUp = 0;
 
     const uniqueLeadsSet = new Set<string>();
+    const outcomeCounters: Record<string, { status: string; count: number; pickedUp: boolean; voicemail: boolean }> = {};
 
     const campaignMap: Record<string, {
         campaignId: string;
@@ -608,8 +652,30 @@ function computeOverviewStats(filtered: CampaignVoiceCall[]): CampaignVoiceOverv
     filtered.forEach(c => {
         uniqueLeadsSet.add(c.leadId || c.phone);
 
-        if (c.isPickedUp) callsPickedUp++;
-        else callsMissed++;
+        const unpickedKind = classifyUnpickedStatus(c.status);
+        const isVoicemail = unpickedKind === 'voicemail';
+
+        if (c.isPickedUp) {
+            callsPickedUp++;
+            pickedUpDurationSeconds += c.durationSeconds;
+        } else if (isVoicemail) {
+            voicemailCalls++;
+        } else {
+            callsMissed++;
+            if (unpickedKind === 'no_answer') noAnswerCalls++;
+            else if (unpickedKind === 'busy') busyCalls++;
+        }
+
+        const statusLabel = c.status || 'Unknown';
+        if (!outcomeCounters[statusLabel]) {
+            outcomeCounters[statusLabel] = {
+                status: statusLabel,
+                count: 0,
+                pickedUp: c.isPickedUp,
+                voicemail: isVoicemail,
+            };
+        }
+        outcomeCounters[statusLabel].count++;
 
         if (c.isInbound) {
             inboundCalls++;
@@ -673,11 +739,14 @@ function computeOverviewStats(filtered: CampaignVoiceCall[]): CampaignVoiceOverv
 
     const uniqueLeadsContacted = uniqueLeadsSet.size;
     const avgDurationSeconds = totalCalls > 0 ? Math.round(totalDurationSeconds / totalCalls) : 0;
+    const avgPickedUpDurationSeconds = callsPickedUp > 0 ? Math.round(pickedUpDurationSeconds / callsPickedUp) : 0;
     const pickupRate = totalCalls > 0 ? Math.round((callsPickedUp / totalCalls) * 1000) / 10 : 0;
-    const completedCount = filtered.filter(c => c.status.toLowerCase().includes('completed') || c.status.toLowerCase().includes('interested')).length;
+    const voicemailRate = totalCalls > 0 ? Math.round((voicemailCalls / totalCalls) * 1000) / 10 : 0;
+    const completedCount = filtered.filter(c => c.isPickedUp).length;
     const completionRate = totalCalls > 0 ? Math.round((completedCount / totalCalls) * 1000) / 10 : 0;
     const outboundCalls = totalCalls - inboundCalls;
     const inboundRate = totalCalls > 0 ? Math.round((inboundCalls / totalCalls) * 1000) / 10 : 0;
+    const outcomeBreakdown = Object.values(outcomeCounters).sort((a, b) => b.count - a.count);
 
     const campaignBreakdown = Object.values(campaignMap).map(c => ({
         campaignId: c.campaignId,
@@ -708,19 +777,25 @@ function computeOverviewStats(filtered: CampaignVoiceCall[]): CampaignVoiceOverv
         totalCalls,
         uniqueLeadsContacted,
         callsPickedUp,
+        voicemailCalls,
         callsMissed,
+        noAnswerCalls,
+        busyCalls,
         positiveSentimentCalls,
         negativeSentimentCalls,
         neutralSentimentCalls,
         totalDurationSeconds,
         avgDurationSeconds,
+        avgPickedUpDurationSeconds,
         totalCostUsd: hasCostData ? Math.round(totalCostUsd * 100) / 100 : null,
         pickupRate,
+        voicemailRate,
         completionRate,
         inboundCalls,
         outboundCalls,
         inboundPickedUp,
         inboundRate,
+        outcomeBreakdown,
         campaignBreakdown,
         callNumberBreakdown,
         dailyVolume,
@@ -740,11 +815,28 @@ export async function getCampaignVoiceCallLogs(filters: CampaignVoiceFilterParam
     const allCalls = await fetchSarvamCallsWithAttribution(filters);
     const filtered = filterCampaignVoiceCalls(allCalls, filters);
 
+    const sortBy = filters.sort || 'newest';
+    const sorted = [...filtered].sort((a, b) => {
+        if (sortBy === 'oldest') {
+            return parseSafeTimestamp(a.callDate) - parseSafeTimestamp(b.callDate);
+        }
+        if (sortBy === 'longest') {
+            return (b.durationSeconds - a.durationSeconds) || (parseSafeTimestamp(b.callDate) - parseSafeTimestamp(a.callDate));
+        }
+        if (sortBy === 'shortest') {
+            return (a.durationSeconds - b.durationSeconds) || (parseSafeTimestamp(b.callDate) - parseSafeTimestamp(a.callDate));
+        }
+        if (sortBy === 'highest_cost') {
+            return ((b.costUsd ?? -1) - (a.costUsd ?? -1)) || (parseSafeTimestamp(b.callDate) - parseSafeTimestamp(a.callDate));
+        }
+        return parseSafeTimestamp(b.callDate) - parseSafeTimestamp(a.callDate);
+    });
+
     const page = filters.page ?? 1;
     const pageSize = filters.pageSize ?? 15;
-    const totalCount = filtered.length;
+    const totalCount = sorted.length;
     const startIndex = (page - 1) * pageSize;
-    const paginated = filtered.slice(startIndex, startIndex + pageSize);
+    const paginated = sorted.slice(startIndex, startIndex + pageSize);
 
     return {
         data: paginated,

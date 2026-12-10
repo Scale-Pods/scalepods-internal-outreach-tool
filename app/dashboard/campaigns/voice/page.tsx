@@ -18,6 +18,7 @@ import {
     Phone,
     AlertCircle,
     PhoneIncoming,
+    Voicemail,
 } from "lucide-react";
 import { SPLoader } from "@/components/sp-loader";
 import { DateRangePicker } from "@/components/ui/date-range-picker";
@@ -256,7 +257,7 @@ export default function CampaignVoiceOverviewPage() {
             )}
 
             {/* Primary KPI Metrics */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-7 gap-3">
                 <MetricCard
                     title="Total Calls"
                     value={stats?.totalCalls ?? 0}
@@ -264,6 +265,7 @@ export default function CampaignVoiceOverviewPage() {
                     icon={PhoneCall}
                     iconColor="text-blue-600"
                     iconBg="bg-blue-50"
+                    onClick={() => router.push('/dashboard/campaigns/voice/logs')}
                 />
 
                 <MetricCard
@@ -278,25 +280,37 @@ export default function CampaignVoiceOverviewPage() {
                 <MetricCard
                     title="Calls Picked Up"
                     value={stats?.callsPickedUp ?? 0}
-                    subtitle={`Pickup rate: ${stats?.pickupRate ?? 0}%`}
+                    subtitle={`${stats?.pickupRate ?? 0}% live · excl. voicemail`}
                     icon={Phone}
                     iconColor="text-emerald-600"
                     iconBg="bg-emerald-50"
+                    onClick={() => router.push('/dashboard/campaigns/voice/logs?status=picked_up')}
+                />
+
+                <MetricCard
+                    title="Voicemails"
+                    value={stats?.voicemailCalls ?? 0}
+                    subtitle={`${stats?.voicemailRate ?? 0}% · not picked up`}
+                    icon={Voicemail}
+                    iconColor="text-amber-600"
+                    iconBg="bg-amber-50"
+                    onClick={() => router.push('/dashboard/campaigns/voice/logs?status=voicemail')}
                 />
 
                 <MetricCard
                     title="Missed / Unanswered"
                     value={stats?.callsMissed ?? 0}
-                    subtitle="No answer or busy"
+                    subtitle={`${stats?.noAnswerCalls ?? 0} No answer · ${stats?.busyCalls ?? 0} Busy`}
                     icon={PhoneOff}
                     iconColor="text-slate-600"
                     iconBg="bg-slate-100"
+                    onClick={() => router.push('/dashboard/campaigns/voice/logs?status=missed')}
                 />
 
                 <MetricCard
                     title="Inbound Calls"
                     value={stats?.inboundCalls ?? 0}
-                    subtitle={`${stats?.inboundRate ?? 0}% of total · ${stats?.inboundPickedUp ?? 0} picked up`}
+                    subtitle={`${stats?.inboundRate ?? 0}% · ${stats?.inboundPickedUp ?? 0} picked up`}
                     icon={PhoneIncoming}
                     iconColor="text-indigo-600"
                     iconBg="bg-indigo-50"
@@ -309,6 +323,7 @@ export default function CampaignVoiceOverviewPage() {
                     icon={Sparkles}
                     iconColor="text-amber-600"
                     iconBg="bg-amber-50"
+                    onClick={() => router.push('/dashboard/campaigns/voice/logs?sentiment=positive')}
                 />
             </div>
 
@@ -533,6 +548,7 @@ function MetricCard({
     icon: Icon,
     iconColor,
     iconBg,
+    onClick,
 }: {
     title: string;
     value: number | string;
@@ -540,9 +556,13 @@ function MetricCard({
     icon: any;
     iconColor: string;
     iconBg: string;
+    onClick?: () => void;
 }) {
     return (
-        <Card className="border-border shadow-sm bg-white overflow-hidden">
+        <Card
+            onClick={onClick}
+            className={`border-border shadow-sm bg-white overflow-hidden transition-all ${onClick ? 'cursor-pointer hover:shadow-md' : ''}`}
+        >
             <CardContent className="p-4 flex items-center justify-between">
                 <div className="space-y-1">
                     <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
