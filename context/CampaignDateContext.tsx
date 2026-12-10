@@ -38,7 +38,7 @@ export function CampaignDateProvider({ children }: { children: React.ReactNode }
     const router = useRouter();
     const pathname = usePathname();
 
-    // Initialize from URL searchParams, fallback to sessionStorage, fallback to dynamic default (last 7 days)
+    // Initialize from URL searchParams, fallback to dynamic default (last 7 days)
     const [dateRange, setDateRangeState] = useState<CampaignDateRange>(() => {
         const defaultRange = getDefaultCampaignDateRange();
 
@@ -58,38 +58,14 @@ export function CampaignDateProvider({ children }: { children: React.ReactNode }
                 }
             }
 
-            // 2. Check SessionStorage
-            try {
-                const sFrom = sessionStorage.getItem(STORAGE_KEY_FROM);
-                const sTo = sessionStorage.getItem(STORAGE_KEY_TO);
-                if (sFrom) {
-                    const parsedFrom = new Date(sFrom);
-                    const parsedTo = sTo ? new Date(sTo) : parsedFrom;
-                    if (!isNaN(parsedFrom.getTime()) && !isNaN(parsedTo.getTime())) {
-                        return {
-                            from: startOfDay(parsedFrom),
-                            to: endOfDay(parsedTo),
-                        };
-                    }
-                }
-            } catch {
-                // Ignore storage access errors
-            }
+            // No stale sessionStorage restore: a fresh load without from/to in the
+            // URL always starts on the default last-7-days window.
         }
 
         return defaultRange;
     });
 
-    const [dateLabel, setDateLabel] = useState<string | undefined>(() => {
-        if (typeof window !== 'undefined') {
-            try {
-                return sessionStorage.getItem(STORAGE_KEY_LABEL) || undefined;
-            } catch {
-                return undefined;
-            }
-        }
-        return undefined;
-    });
+    const [dateLabel, setDateLabel] = useState<string | undefined>(undefined);
 
     // Synchronize whenever URL changes externally (e.g. back/forward navigation or route changes)
     useEffect(() => {

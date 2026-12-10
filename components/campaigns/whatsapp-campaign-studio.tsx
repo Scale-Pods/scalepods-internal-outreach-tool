@@ -18,6 +18,7 @@ import {
   ShieldCheck,
   Check,
 } from "lucide-react";
+import { getInstantlyStatusBadge } from "@/components/dashboard/campaign-badge";
 
 const API_WEBHOOK_URL = "https://n8n.srv1010832.hstgr.cloud/webhook/whatsapp-campaign-api";
 
@@ -25,6 +26,7 @@ interface DynamicCampaignOption {
   id: number;
   campaignName: string;
   alias: string | null;
+  instantlyStatus: string | null;
 }
 
 const PRESETS: Record<number, { label: string; text: string }> = {
@@ -225,6 +227,7 @@ export function WhatsAppCampaignStudio({ initialCampaignId = 9 }: WhatsAppCampai
       id: idx + 1,
       campaignName: `ScalePods Internal Outreach ${idx + 1}`,
       alias: null,
+      instantlyStatus: null,
     }))
   );
   const [aliasInput, setAliasInput] = useState<string>("");
@@ -287,6 +290,7 @@ export function WhatsAppCampaignStudio({ initialCampaignId = 9 }: WhatsAppCampai
           id: Number(c.id || c.campaignId),
           campaignName: c.campaignName || `ScalePods Internal Outreach ${c.id || c.campaignId}`,
           alias: c.alias || null,
+          instantlyStatus: c.instantlyStatus ?? null,
         }));
         setCampaignOptions(opts);
         const active = opts.find((o) => o.id === campaignId);
@@ -534,6 +538,32 @@ export function WhatsAppCampaignStudio({ initialCampaignId = 9 }: WhatsAppCampai
     }, 0);
   };
 
+  const activeInstantlyStatus = campaignOptions.find((o) => o.id === campaignId)?.instantlyStatus ?? null;
+  const emailStatusInfo = getInstantlyStatusBadge(activeInstantlyStatus);
+  const EMAIL_STATUS_CARD_CLASSES: Record<string, { card: string; dot: string }> = {
+    emerald: {
+      card: "bg-emerald-950/50 border-emerald-500/70 text-emerald-300 shadow-[0_0_15px_rgba(16,185,129,0.25)]",
+      dot: "bg-emerald-400 animate-pulse shadow-[0_0_8px_#34d399]",
+    },
+    amber: {
+      card: "bg-amber-950/50 border-amber-500/70 text-amber-300",
+      dot: "bg-amber-400",
+    },
+    blue: {
+      card: "bg-blue-950/50 border-blue-500/70 text-blue-300",
+      dot: "bg-blue-400",
+    },
+    red: {
+      card: "bg-red-950/50 border-red-500/70 text-red-300",
+      dot: "bg-red-400",
+    },
+    slate: {
+      card: "bg-slate-950 border-slate-800 text-slate-400",
+      dot: "bg-slate-600",
+    },
+  };
+  const emailStatusClasses = EMAIL_STATUS_CARD_CLASSES[emailStatusInfo.color];
+
   const applyPreset = (presetKey: number) => {
     const preset = PRESETS[presetKey];
     if (preset) {
@@ -623,11 +653,14 @@ export function WhatsAppCampaignStudio({ initialCampaignId = 9 }: WhatsAppCampai
               onChange={(e) => setCampaignId(Number(e.target.value))}
               className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2.5 text-xs text-white focus:outline-none focus:border-emerald-500 transition"
             >
-              {campaignOptions.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {`Campaign ${c.id} — ${c.alias || c.campaignName}`}
-                </option>
-              ))}
+              {campaignOptions.map((c) => {
+                const statusLabel = c.instantlyStatus ? getInstantlyStatusBadge(c.instantlyStatus).label : null;
+                return (
+                  <option key={c.id} value={c.id}>
+                    {`Campaign ${c.id} — ${c.alias || c.campaignName}${statusLabel ? ` (${statusLabel})` : ""}`}
+                  </option>
+                );
+              })}
             </select>
           </div>
 
@@ -666,23 +699,13 @@ export function WhatsAppCampaignStudio({ initialCampaignId = 9 }: WhatsAppCampai
           {/* Metric Badges */}
           <div className="grid grid-cols-3 gap-2 sm:gap-2.5 text-center">
             <div
-              className={`p-2 sm:p-3 rounded-lg border transition-all duration-300 ${
-                isEnabled
-                  ? "bg-emerald-950/50 border-emerald-500/70 text-emerald-300 shadow-[0_0_15px_rgba(16,185,129,0.25)]"
-                  : "bg-slate-950 border-slate-800 text-slate-400"
-              }`}
+              className={`p-2 sm:p-3 rounded-lg border transition-all duration-300 ${emailStatusClasses.card}`}
             >
               <div className="text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5">
-                <span
-                  className={`w-2 h-2 rounded-full shrink-0 ${
-                    isEnabled
-                      ? "bg-emerald-400 animate-pulse shadow-[0_0_8px_#34d399]"
-                      : "bg-slate-600"
-                  }`}
-                ></span>
-                {isEnabled ? "ACTIVE" : "INACTIVE"}
+                <span className={`w-2 h-2 rounded-full shrink-0 ${emailStatusClasses.dot}`}></span>
+                {emailStatusInfo.label.toUpperCase()}
               </div>
-              <div className="text-[10px] uppercase tracking-wider text-slate-500 mt-1">State</div>
+              <div className="text-[10px] uppercase tracking-wider text-slate-500 mt-1">Email Status</div>
             </div>
             <div className="p-2 sm:p-3 bg-slate-950 border border-slate-800 rounded-lg">
               <div className="text-xs sm:text-sm font-bold text-white">{enrichedLeads.toLocaleString()}</div>

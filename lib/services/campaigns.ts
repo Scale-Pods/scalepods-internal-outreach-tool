@@ -925,6 +925,7 @@ export async function getCampaignAliasesWithSummary(): Promise<{
         alias: string | null;
         totalLeads: number;
         enrichedLeads: number;
+        instantlyStatus: string | null;
     }[];
 }> {
     const [aliases, summary] = await Promise.all([
@@ -948,6 +949,7 @@ export async function getCampaignAliasesWithSummary(): Promise<{
             alias,
             totalLeads: s?.totalLeads ?? 0,
             enrichedLeads: 0,
+            instantlyStatus: s?.instantlyStatus ?? null,
         };
     });
 
@@ -1004,9 +1006,25 @@ function resolveInstantlyStatusFromMap(
 
 /** Per-campaign breakdown — backed by the get_campaigns_summary RPC (a
  *  single GROUP BY query, no row data leaves Postgres). */
-export async function getCampaignsSummary(): Promise<CampaignSummary[]> {
+export async function getCampaignsSummary(filters: { from?: string; to?: string } = {}): Promise<CampaignSummary[]> {
+    const hasDateFilter = !!(filters.from || filters.to);
+
+    const summaryPromise = (async () => {
+        if (hasDateFilter) {
+            const filtered = await supabaseAdmin.rpc('get_campaigns_summary_filtered', {
+                p_from: filters.from || '1970-01-01T00:00:00.000Z',
+                p_to: filters.to || '2099-12-31T23:59:59.999Z',
+            });
+            if (!filtered.error) return filtered;
+            // Migration add_campaigns_summary_filtered.sql not applied yet —
+            // fall back to the all-time aggregate rather than breaking the page.
+            console.warn('[campaigns] get_campaigns_summary_filtered unavailable, using all-time summary:', filtered.error.message);
+        }
+        return supabaseAdmin.rpc('get_campaigns_summary');
+    })();
+
     const [{ data, error }, aliasMap, instantlyStatusMap] = await Promise.all([
-        supabaseAdmin.rpc('get_campaigns_summary'),
+        summaryPromise,
         getCampaignAliasMap(),
         getInstantlyCampaignStatusMap(),
     ]);
