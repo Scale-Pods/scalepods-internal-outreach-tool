@@ -7,7 +7,8 @@ import { Badge } from "@/components/ui/badge";
 import {
     Search, ChevronLeft, ChevronRight, RefreshCw, Mail, Send, Reply, UserMinus, AlertCircle, X,
 } from "lucide-react";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef, Suspense } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
     DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -51,7 +52,10 @@ function useDebouncedValue<T>(value: T, delayMs: number): T {
 
 const LEADS_PER_PAGE = 15;
 
-export default function CampaignEmailPage() {
+function CampaignEmailInner() {
+    const router = useRouter();
+    const pathname = usePathname();
+    const searchParams = useSearchParams();
     const { dateRange, setDateRange, fromIso, toIso } = useCampaignDateRange();
     const [leads, setLeads] = useState<OutreachLeadListItem[]>([]);
     const [totalCount, setTotalCount] = useState(0);
@@ -72,6 +76,7 @@ export default function CampaignEmailPage() {
     const [leadSentimentFilter, setLeadSentimentFilter] = useState<string>("all");
     const [leadSortField, setLeadSortField] = useState<string>("last_contacted_desc");
     const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
+    const handledDeepLinkRef = useRef<string | null>(null);
 
     const fetchLeads = useCallback(async () => {
         setLoading(true);
@@ -101,6 +106,70 @@ export default function CampaignEmailPage() {
     }, [currentPage, searchQuery, campaignFilter, statusFilter, leadSentimentFilter, leadSortField, fromIso, toIso]);
 
     useEffect(() => { fetchLeads(); }, [fetchLeads]);
+
+    const deepLinkLeadId = searchParams.get("leadId")?.trim() || "";
+    const deepLinkEmail = searchParams.get("email")?.trim() || "";
+
+    useEffect(() => {
+        if (loading || (!deepLinkLeadId && !deepLinkEmail)) return;
+        const deepLinkKey = `${deepLinkLeadId}|${deepLinkEmail}`;
+        if (handledDeepLinkRef.current === deepLinkKey) return;
+        handledDeepLinkRef.current = deepLinkKey;
+
+        let cancelled = false;
+        let completed = false;
+
+        const clearDeepLinkParams = () => {
+            const nextParams = new URLSearchParams(searchParams.toString());
+            nextParams.delete("leadId");
+            nextParams.delete("email");
+            const qs = nextParams.toString();
+            router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+        };
+
+        const resolveAndOpen = async () => {
+            const targetEmail = deepLinkEmail.toLowerCase();
+            const inPageMatch = leads.find(
+                l =>
+                    (deepLinkLeadId && l.id === deepLinkLeadId) ||
+                    (targetEmail && l.email?.toLowerCase() === targetEmail)
+            );
+
+            let targetId: string | null = inPageMatch?.id || null;
+
+            if (!targetId) {
+                try {
+                    const lookupParams = new URLSearchParams({ lookup: "true" });
+                    if (deepLinkLeadId) lookupParams.set("leadId", deepLinkLeadId);
+                    if (deepLinkEmail) lookupParams.set("email", deepLinkEmail);
+                    const res = await fetch(`/api/campaigns/leads?${lookupParams.toString()}`);
+                    if (res.ok) {
+                        const json = await res.json();
+                        targetId = json.data?.id || null;
+                    }
+                } catch (err) {
+                    console.error("Failed to lookup deep-linked email lead:", err);
+                }
+            }
+
+            if (cancelled) return;
+            completed = true;
+
+            if (targetId) {
+                setSelectedLeadId(targetId);
+            }
+            clearDeepLinkParams();
+        };
+
+        resolveAndOpen();
+
+        return () => {
+            cancelled = true;
+            if (!completed && handledDeepLinkRef.current === deepLinkKey) {
+                handledDeepLinkRef.current = null;
+            }
+        };
+    }, [loading, deepLinkLeadId, deepLinkEmail, leads, pathname, router, searchParams]);
 
     useEffect(() => {
         const params = new URLSearchParams({ channel: 'email' });
@@ -390,8 +459,11 @@ function EmailDetail({
         return () => { cancelled = true; };
     }, [leadId]);
 
-    if (loading || !lead) {
+    if (loading) {
         return <div className="py-16 text-center text-sm text-slate-400">Loading lead…</div>;
+    }
+    if (!lead) {
+        return <div className="py-16 text-center text-sm text-slate-400">Lead not found.</div>;
     }
 
     const instantlyStatus = campaignOptions.find(opt => String(opt.id) === String(lead.campaignId))?.instantlyStatus;
@@ -490,6 +562,14 @@ function EmailDetail({
                 </div>
             </div>
         </div>
+    );
+}
+
+export default function CampaignEmailPage() {
+    return (
+        <Suspense fallback={<SPLoader />}>
+            <CampaignEmailInner />
+        </Suspense>
     );
 }
 

@@ -786,6 +786,31 @@ export async function getCampaignWaLeadDetail(leadId: string): Promise<CampaignW
     return normalized;
 }
 
+/** Targeted lookup for a single WhatsApp lead by trailing phone digits */
+export async function getCampaignWaLeadDetailByPhone(phone: string): Promise<CampaignWaLead | null> {
+    const digits = String(phone || '').replace(/\D/g, '').slice(-10);
+    if (digits.length < 7) return null;
+
+    const [{ data, error }, aliasMap] = await Promise.all([
+        supabaseAdmin
+            .from('outreach_leads')
+            .select(WA_LEAD_COLUMNS)
+            .or(`mobile_number.ilike.%${digits},mobile_number_2.ilike.%${digits},company_phone.ilike.%${digits}`)
+            .order('last_contacted_at', { ascending: false, nullsFirst: false })
+            .limit(1)
+            .maybeSingle(),
+        getCampaignAliasMap(),
+    ]);
+
+    if (error || !data) {
+        return null;
+    }
+
+    const normalized = normalizeCampaignWaLead(data);
+    normalized.campaignAlias = resolveCampaignAliasFromMap(normalized.campaignId, normalized.campaignKey, aliasMap, data.assigned_lead);
+    return normalized;
+}
+
 /** Fetches Analytics metrics & trend data — reuses a single fetch+filter pass
  *  for both the overview stats and the daily trend. */
 export async function getCampaignWaAnalytics(filters: CampaignWaFilterParams = {}) {

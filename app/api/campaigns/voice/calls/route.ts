@@ -1,12 +1,29 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { resolveCampaignRangeFromParams } from '@/lib/campaign-date-range';
-import { getCampaignVoiceCallLogs } from '@/lib/services/campaign-voice';
+import {
+    getCampaignVoiceCallByLeadId,
+    getCampaignVoiceCallByPhone,
+    getCampaignVoiceCallLogs,
+} from '@/lib/services/campaign-voice';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
     try {
         const { searchParams } = new URL(req.url);
+
+        if (searchParams.get('lookup') === 'true') {
+            const leadId = searchParams.get('leadId')?.trim() || '';
+            const phone = searchParams.get('phone')?.trim() || '';
+            let result = leadId
+                ? await getCampaignVoiceCallByLeadId(leadId)
+                : { lead: null, call: null, calls: [] };
+            if (!result.call && phone) {
+                result = await getCampaignVoiceCallByPhone(phone);
+            }
+            return NextResponse.json(result);
+        }
+
         const page = parseInt(searchParams.get('page') || '1', 10);
         const pageSize = parseInt(searchParams.get('pageSize') || '15', 10);
         const search = searchParams.get('search') || undefined;

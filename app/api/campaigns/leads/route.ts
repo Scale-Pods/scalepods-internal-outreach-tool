@@ -1,12 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { resolveCampaignRangeFromParams } from '@/lib/campaign-date-range';
-import { getOutreachLeadsPage, type OutreachChannel } from '@/lib/services/campaigns';
+import { findOutreachLeadByEmail, getOutreachLeadDetail, getOutreachLeadsPage, type OutreachChannel } from '@/lib/services/campaigns';
 
 const VALID_CHANNELS: OutreachChannel[] = ['email', 'whatsapp', 'voice'];
 
 export async function GET(req: NextRequest) {
     try {
         const { searchParams } = new URL(req.url);
+
+        if (searchParams.get('lookup') === 'true') {
+            const leadId = searchParams.get('leadId')?.trim() || '';
+            const email = searchParams.get('email')?.trim() || '';
+            let lead = leadId ? await getOutreachLeadDetail(leadId).catch(() => null) : null;
+            if (!lead && email) {
+                lead = await findOutreachLeadByEmail(email);
+            }
+            return NextResponse.json({ data: lead });
+        }
 
         const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
         const pageSize = Math.min(100, Math.max(1, parseInt(searchParams.get('pageSize') || '15', 10) || 15));

@@ -775,6 +775,40 @@ export async function getOutreachLeadDetail(id: string): Promise<OutreachLead | 
     return normalized;
 }
 
+/** Resolves a single outreach lead by email address (case-insensitive) for deep-linking. */
+export async function findOutreachLeadByEmail(email: string): Promise<OutreachLead | null> {
+    const cleaned = String(email || '').trim();
+    if (!cleaned) return null;
+
+    const { data: primaryMatch, error: primaryErr } = await supabaseAdmin
+        .from('outreach_leads')
+        .select('id')
+        .ilike('email', cleaned)
+        .order('last_contacted_at', { ascending: false, nullsFirst: false })
+        .limit(1)
+        .maybeSingle();
+
+    if (primaryErr) throw new Error(primaryErr.message);
+    if (primaryMatch?.id) {
+        return getOutreachLeadDetail(primaryMatch.id);
+    }
+
+    const { data: secondaryMatch, error: secondaryErr } = await supabaseAdmin
+        .from('outreach_leads')
+        .select('id')
+        .ilike('personal_email', cleaned)
+        .order('last_contacted_at', { ascending: false, nullsFirst: false })
+        .limit(1)
+        .maybeSingle();
+
+    if (secondaryErr) throw new Error(secondaryErr.message);
+    if (secondaryMatch?.id) {
+        return getOutreachLeadDetail(secondaryMatch.id);
+    }
+
+    return null;
+}
+
 export interface CampaignsDashboardFilters {
     from?: string;
     to?: string;

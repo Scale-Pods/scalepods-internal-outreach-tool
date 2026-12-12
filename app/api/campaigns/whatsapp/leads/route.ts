@@ -1,12 +1,26 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { resolveCampaignRangeFromParams } from '@/lib/campaign-date-range';
-import { getCampaignWaLeads } from '@/lib/services/campaign-whatsapp';
+import {
+    getCampaignWaLeadDetail,
+    getCampaignWaLeadDetailByPhone,
+    getCampaignWaLeads,
+} from '@/lib/services/campaign-whatsapp';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
     try {
         const { searchParams } = new URL(req.url);
+        const lookupLeadId = searchParams.get('leadId')?.trim() || '';
+        const lookupPhone = searchParams.get('phone')?.trim() || '';
+        if (searchParams.get('lookup') === 'true' && (lookupLeadId || lookupPhone)) {
+            let lead = lookupLeadId ? await getCampaignWaLeadDetail(lookupLeadId) : null;
+            if (!lead && lookupPhone) {
+                lead = await getCampaignWaLeadDetailByPhone(lookupPhone);
+            }
+            return NextResponse.json({ lead });
+        }
+
         const page = parseInt(searchParams.get('page') || '1', 10);
         const pageSize = parseInt(searchParams.get('pageSize') || '15', 10);
         const search = searchParams.get('search') || undefined;

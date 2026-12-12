@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -32,6 +32,7 @@ export function CampaignWhatsAppChatDetail({
     loading = false,
 }: CampaignWhatsAppChatDetailProps) {
     const [copied, setCopied] = useState(false);
+    const chatContainerRef = useRef<HTMLDivElement>(null);
 
     const messages = useMemo(() => {
         if (!lead) return [];
@@ -67,6 +68,16 @@ export function CampaignWhatsAppChatDetail({
     const incomingCount = useMemo(() => messages.filter(m => m.type === 'user').length, [messages]);
     const outgoingCount = useMemo(() => messages.filter(m => m.type === 'bot').length, [messages]);
     const totalCount = incomingCount + outgoingCount;
+
+    useEffect(() => {
+        if (loading || !lead || messages.length === 0) return;
+        const raf = requestAnimationFrame(() => {
+            if (chatContainerRef.current) {
+                chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
+            }
+        });
+        return () => cancelAnimationFrame(raf);
+    }, [lead?.id, messages.length, loading]);
 
     const handleCopyPhone = () => {
         if (!lead?.mobileNumber) return;
@@ -162,7 +173,7 @@ export function CampaignWhatsAppChatDetail({
                         </div>
                     </div>
 
-                    <div className="flex-1 overflow-y-auto p-4 space-y-5 bg-slate-50/20">
+                    <div ref={chatContainerRef} className="flex-1 overflow-y-auto p-4 space-y-5 bg-slate-50/20">
                         {messages.length === 0 ? (
                             <div className="h-full flex flex-col items-center justify-center text-slate-300 space-y-2 py-12">
                                 <MessageSquare className="h-10 w-10 opacity-20" />

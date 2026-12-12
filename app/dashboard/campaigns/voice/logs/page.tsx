@@ -41,10 +41,14 @@ import { CallDetailsModal, buildCampaignCallModalData } from "@/components/voice
 import { formatDuration } from "@/lib/utils";
 import type { CampaignVoiceCall } from "@/lib/services/campaign-voice";
 import { subDays, startOfDay, endOfDay } from "date-fns";
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCampaignDateRange } from "@/context/CampaignDateContext";
 
 const CALLS_PER_PAGE = 15;
+
+function last10PhoneDigits(phone?: string | null): string {
+    return String(phone || "").replace(/\D/g, "").slice(-10);
+}
 
 function parseStatusParam(raw: string | null): string {
     if (!raw) return "all";
@@ -54,6 +58,7 @@ function parseStatusParam(raw: string | null): string {
 
 function CampaignVoiceCallLogsInner() {
     const router = useRouter();
+    const pathname = usePathname();
     const searchParams = useSearchParams();
     const searchParamsKey = searchParams.toString();
 
@@ -84,6 +89,7 @@ function CampaignVoiceCallLogsInner() {
     const fetchSeqRef = useRef(0);
     const abortControllerRef = useRef<AbortController | null>(null);
     const lastSearchParamsKeyRef = useRef(searchParamsKey);
+    const handledDeepLinkRef = useRef<string | null>(null);
 
     const fetchCampaignOptions = useCallback(async () => {
         try {
@@ -215,7 +221,7 @@ function CampaignVoiceCallLogsInner() {
         setCurrentPage(1);
         if (searchParamsKey) {
             lastSearchParamsKeyRef.current = "";
-            router.replace('/dashboard/campaigns/voice/logs', { scroll: false });
+            router.replace(pathname, { scroll: false });
         }
     };
 
@@ -230,10 +236,80 @@ function CampaignVoiceCallLogsInner() {
 
     const totalPages = Math.ceil(totalCount / CALLS_PER_PAGE) || 1;
 
-    const openCallDetails = (call: CampaignVoiceCall) => {
+    const openCallDetails = useCallback((call: CampaignVoiceCall) => {
         setSelectedCall(buildCampaignCallModalData(call));
         setModalOpen(true);
-    };
+    }, []);
+
+    const deepLinkLeadId = searchParams.get("leadId")?.trim() || "";
+    const deepLinkPhone = searchParams.get("phone")?.trim() || "";
+
+    useEffect(() => {
+        if (loading || (!deepLinkLeadId && !deepLinkPhone)) return;
+        const deepLinkKey = `${deepLinkLeadId}|${deepLinkPhone}`;
+        if (handledDeepLinkRef.current === deepLinkKey) return;
+        handledDeepLinkRef.current = deepLinkKey;
+
+        let cancelled = false;
+        let completed = false;
+
+        const clearDeepLinkParams = () => {
+            const nextParams = new URLSearchParams(searchParams.toString());
+            nextParams.delete("leadId");
+            nextParams.delete("phone");
+            const qs = nextParams.toString();
+            lastSearchParamsKeyRef.current = qs;
+            router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+        };
+
+        const resolveAndOpen = async () => {
+            const targetDigits = last10PhoneDigits(deepLinkPhone);
+            let matchedCall =
+                calls.find(c => deepLinkLeadId && c.leadId === deepLinkLeadId) ||
+                (targetDigits.length >= 7
+                    ? calls.find(c => last10PhoneDigits(c.phone) === targetDigits)
+                    : undefined) ||
+                null;
+
+            let fallbackPhone: string | null = null;
+
+            if (!matchedCall) {
+                try {
+                    const lookupParams = new URLSearchParams({ lookup: "true" });
+                    if (deepLinkLeadId) lookupParams.set("leadId", deepLinkLeadId);
+                    if (deepLinkPhone) lookupParams.set("phone", deepLinkPhone);
+                    const res = await fetch(`/api/campaigns/voice/calls?${lookupParams.toString()}`);
+                    if (res.ok) {
+                        const json = await res.json();
+                        matchedCall = json.call || null;
+                        fallbackPhone = json.lead?.phone || null;
+                    }
+                } catch (err) {
+                    console.error("Failed to lookup deep-linked voice call:", err);
+                }
+            }
+
+            if (cancelled) return;
+            completed = true;
+
+            if (matchedCall) {
+                openCallDetails(matchedCall);
+            } else if (deepLinkPhone || fallbackPhone) {
+                setSearchInput(deepLinkPhone || fallbackPhone || "");
+                setCurrentPage(1);
+            }
+            clearDeepLinkParams();
+        };
+
+        resolveAndOpen();
+
+        return () => {
+            cancelled = true;
+            if (!completed && handledDeepLinkRef.current === deepLinkKey) {
+                handledDeepLinkRef.current = null;
+            }
+        };
+    }, [loading, deepLinkLeadId, deepLinkPhone, calls, openCallDetails, pathname, router, searchParams]);
 
     useEffect(() => {
         if (loading) {

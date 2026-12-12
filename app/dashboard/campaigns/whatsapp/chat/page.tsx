@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef, Suspense } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -34,11 +34,17 @@ import { CampaignLabel } from "@/components/dashboard/campaign-badge";
 import { CampaignWhatsAppChatDetail } from "@/components/dashboard/campaign-whatsapp-chat-detail";
 import type { CampaignWaLead } from "@/lib/services/campaign-whatsapp";
 import { subDays, startOfDay, endOfDay } from "date-fns";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCampaignDateRange } from "@/context/CampaignDateContext";
 
-export default function CampaignWhatsAppChatPage() {
+function last10PhoneDigits(phone?: string | null): string {
+    return String(phone || "").replace(/\D/g, "").slice(-10);
+}
+
+function CampaignWhatsAppChatInner() {
     const router = useRouter();
+    const pathname = usePathname();
+    const searchParams = useSearchParams();
     const { dateRange, setDateRange, fromIso, toIso } = useCampaignDateRange();
 
     const [leads, setLeads] = useState<CampaignWaLead[]>([]);
@@ -53,6 +59,7 @@ export default function CampaignWhatsAppChatPage() {
 
     const [selectedLead, setSelectedLead] = useState<CampaignWaLead | null>(null);
     const [dialogOpen, setDialogOpen] = useState(false);
+    const handledDeepLinkRef = useRef<string | null>(null);
 
     const fetchCampaignOptions = useCallback(async () => {
         try {
@@ -181,10 +188,74 @@ export default function CampaignWhatsAppChatPage() {
     const hasActiveFilters =
         !!searchQuery || selectedCampaigns.length > 0 || replyStatusFilter.length > 0;
 
-    const openChat = (lead: CampaignWaLead) => {
+    const openChat = useCallback((lead: CampaignWaLead) => {
         setSelectedLead(lead);
         setDialogOpen(true);
-    };
+    }, []);
+
+    const deepLinkLeadId = searchParams.get("leadId")?.trim() || "";
+    const deepLinkPhone = searchParams.get("phone")?.trim() || "";
+
+    useEffect(() => {
+        if (loading || (!deepLinkLeadId && !deepLinkPhone)) return;
+        const deepLinkKey = `${deepLinkLeadId}|${deepLinkPhone}`;
+        if (handledDeepLinkRef.current === deepLinkKey) return;
+        handledDeepLinkRef.current = deepLinkKey;
+
+        let cancelled = false;
+        let completed = false;
+
+        const clearDeepLinkParams = () => {
+            const nextParams = new URLSearchParams(searchParams.toString());
+            nextParams.delete("leadId");
+            nextParams.delete("phone");
+            const qs = nextParams.toString();
+            router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+        };
+
+        const resolveAndOpen = async () => {
+            const targetDigits = last10PhoneDigits(deepLinkPhone);
+            let matched =
+                leads.find(l => deepLinkLeadId && l.id === deepLinkLeadId) ||
+                (targetDigits.length >= 7
+                    ? leads.find(l => last10PhoneDigits(l.mobileNumber) === targetDigits)
+                    : undefined) ||
+                null;
+
+            if (!matched) {
+                try {
+                    const lookupParams = new URLSearchParams({ lookup: "true" });
+                    if (deepLinkLeadId) lookupParams.set("leadId", deepLinkLeadId);
+                    if (deepLinkPhone) lookupParams.set("phone", deepLinkPhone);
+                    const res = await fetch(`/api/campaigns/whatsapp/leads?${lookupParams.toString()}`);
+                    if (res.ok) {
+                        const json = await res.json();
+                        matched = json.lead || null;
+                    }
+                } catch (err) {
+                    console.error("Failed to lookup deep-linked WhatsApp lead:", err);
+                }
+            }
+
+            if (cancelled) return;
+            completed = true;
+
+            if (matched) {
+                setLeads(prev => (prev.some(l => l.id === matched!.id) ? prev : [matched!, ...prev]));
+                openChat(matched);
+            }
+            clearDeepLinkParams();
+        };
+
+        resolveAndOpen();
+
+        return () => {
+            cancelled = true;
+            if (!completed && handledDeepLinkRef.current === deepLinkKey) {
+                handledDeepLinkRef.current = null;
+            }
+        };
+    }, [loading, deepLinkLeadId, deepLinkPhone, leads, openChat, pathname, router, searchParams]);
 
     useEffect(() => {
         if (loading) {
@@ -417,7 +488,9 @@ export default function CampaignWhatsAppChatPage() {
                                         <tr
                                             key={lead.id}
                                             onClick={() => openChat(lead)}
-                                            className="hover:bg-slate-50/70 transition-colors cursor-pointer"
+                                            className={`transition-colors cursor-pointer ${
+                                                selectedLead?.id === lead.id ? "bg-cyan-50/70" : "hover:bg-slate-50/70"
+                                            }`}
                                         >
                                             <td className="px-4 py-3">
                                                 <div className="font-bold text-slate-900 flex items-center gap-1.5">
@@ -561,6 +634,14 @@ export default function CampaignWhatsAppChatPage() {
                 </DialogContent>
             </Dialog>
         </div>
+    );
+}
+
+export default function CampaignWhatsAppChatPage() {
+    return (
+        <Suspense fallback={<SPLoader />}>
+            <CampaignWhatsAppChatInner />
+        </Suspense>
     );
 }
 

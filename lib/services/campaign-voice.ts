@@ -547,6 +547,57 @@ export async function getCampaignVoiceCallByLeadId(leadId: string): Promise<{
     return { lead: leadSummary, call: calls[0] || null, calls };
 }
 
+/** Targeted lookup for a single lead's calls by trailing phone digits — used as
+ *  deep-link fallback when leadId is missing or unlinked in vapi_call_logs. */
+export async function getCampaignVoiceCallByPhone(phone: string): Promise<{
+    lead: { id: string; name: string; phone: string; companyName: string | null } | null;
+    call: CampaignVoiceCall | null;
+    calls: CampaignVoiceCall[];
+}> {
+    const digits = last10Digits(phone);
+    if (digits.length < 7) {
+        return { lead: null, call: null, calls: [] };
+    }
+
+    const [{ data: rows, error }, { data: matchedLead }, aliasMap] = await Promise.all([
+        supabaseAdmin
+            .from('vapi_call_logs')
+            .select('id, started_at, customer_phone, customer_name, duration_seconds, status, cost_usd, summary, recording_url, transcript, created_at, vapi_account, assistantId, type')
+            .ilike('vapi_account', SARVAM_ACCOUNT)
+            .ilike('customer_phone', `%${digits}`)
+            .order('started_at', { ascending: true })
+            .limit(50),
+        supabaseAdmin
+            .from('outreach_leads')
+            .select('id, full_name, first_name, last_name, mobile_number, mobile_number_2, company_phone, company_name, campaign_id, campaign_key, assigned_lead, call_1_sentiment, call_2_sentiment, call_3_sentiment, call_1_note, call_2_note, call_3_note')
+            .or(`mobile_number.ilike.%${digits},mobile_number_2.ilike.%${digits},company_phone.ilike.%${digits}`)
+            .order('last_contacted_at', { ascending: false, nullsFirst: false })
+            .limit(1)
+            .maybeSingle(),
+        getCampaignAliasMap(),
+    ]);
+
+    if (error) {
+        console.error('[campaign-voice] getCampaignVoiceCallByPhone calls lookup error:', error);
+        throw new Error(error.message || 'Failed to fetch call by phone');
+    }
+
+    const calls = (rows || [])
+        .map((r, idx) => mapVapiRowToCall(r, matchedLead || undefined, (Math.min(idx + 1, 3) as 1 | 2 | 3), aliasMap))
+        .sort((a, b) => parseSafeTimestamp(b.callDate) - parseSafeTimestamp(a.callDate));
+
+    const leadSummary = matchedLead
+        ? {
+            id: matchedLead.id,
+            name: matchedLead.full_name || [matchedLead.first_name, matchedLead.last_name].filter(Boolean).join(' ') || 'Unknown Lead',
+            phone: matchedLead.mobile_number || matchedLead.mobile_number_2 || matchedLead.company_phone || phone,
+            companyName: matchedLead.company_name || null,
+        }
+        : null;
+
+    return { lead: leadSummary, call: calls[0] || null, calls };
+}
+
 /** Filters a list of campaign voice calls using provided parameters (date range is
  *  already applied at the DB level by fetchSarvamCallsWithAttribution). */
 export function filterCampaignVoiceCalls(calls: CampaignVoiceCall[], filters: CampaignVoiceFilterParams = {}): CampaignVoiceCall[] {
