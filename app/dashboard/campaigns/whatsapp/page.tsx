@@ -34,6 +34,12 @@ import * as VisuallyHidden from "@radix-ui/react-visually-hidden";
 import { CampaignLabel } from "@/components/dashboard/campaign-badge";
 import { CampaignWhatsAppChatDetail } from "@/components/dashboard/campaign-whatsapp-chat-detail";
 import type { CampaignWaOverviewStats, CampaignWaLead } from "@/lib/services/campaign-whatsapp";
+import {
+    getWhatsAppFailureBadgeClasses,
+    getWhatsAppFailureCategory,
+    getWhatsAppFailureLabel,
+    getWhatsAppFailureShortLabel,
+} from "@/lib/whatsapp-failure";
 import { startOfDay, endOfDay, subDays } from "date-fns";
 import { useCampaignDateRange } from "@/context/CampaignDateContext";
 
@@ -502,16 +508,34 @@ function CampaignWhatsAppOverviewContent() {
                                     </div>
 
                                     <div className="flex items-center gap-3 self-end sm:self-center">
-                                        <Badge
-                                            variant="outline"
-                                            className={`text-[10px] font-bold uppercase ${
-                                                lead.hasReplied
-                                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                                    : 'bg-slate-50 text-slate-600 border-slate-200'
-                                            }`}
-                                        >
-                                            {lead.hasReplied ? 'Replied' : lead.whatsappStatus || 'Sent'}
-                                        </Badge>
+                                        {(() => {
+                                            const isRowFailed = !lead.hasReplied && (lead.isFailed || (lead.whatsappStatus || '').toUpperCase().includes('FAILED'));
+                                            const rowFailureCat = isRowFailed ? (lead.failureCategory || getWhatsAppFailureCategory(lead.failureReason)) : null;
+                                            return (
+                                                <div className="flex flex-col items-end gap-1" title={lead.failureReason || undefined}>
+                                                    <Badge
+                                                        variant="outline"
+                                                        className={`text-[10px] font-bold uppercase ${
+                                                            lead.hasReplied
+                                                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                                                : isRowFailed
+                                                                ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                                                : 'bg-slate-50 text-slate-600 border-slate-200'
+                                                        }`}
+                                                    >
+                                                        {lead.hasReplied ? 'Replied' : lead.whatsappStatus || 'Sent'}
+                                                    </Badge>
+                                                    {isRowFailed && rowFailureCat && (
+                                                        <span
+                                                            className={`text-[9px] font-semibold px-1.5 py-0.5 rounded border whitespace-nowrap ${getWhatsAppFailureBadgeClasses(rowFailureCat)}`}
+                                                            title={lead.failureReason || getWhatsAppFailureLabel(rowFailureCat)}
+                                                        >
+                                                            {getWhatsAppFailureShortLabel(rowFailureCat)}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            );
+                                        })()}
                                         <Button variant="ghost" size="sm" className="h-8 text-xs font-bold text-cyan-600">
                                             View Chat <ChevronRight className="h-3 w-3 ml-0.5" />
                                         </Button>

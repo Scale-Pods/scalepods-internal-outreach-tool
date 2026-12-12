@@ -27,6 +27,8 @@ export async function GET(req: NextRequest) {
         const { from, to } = resolveCampaignRangeFromParams(searchParams);
         const replyStatus = searchParams.get('replyStatus') || undefined;
         const leadStatus = searchParams.get('leadStatus') || undefined;
+        const failureCategory = searchParams.get('failureCategory') || undefined;
+        const sortBy = searchParams.get('sortBy') || undefined;
         const campaignIds = searchParams.getAll('campaignId');
 
         const result = await getCampaignWaLeads({
@@ -37,6 +39,8 @@ export async function GET(req: NextRequest) {
             to,
             replyStatus,
             leadStatus,
+            failureCategory,
+            sortBy,
             campaignIds: campaignIds.length > 0 ? campaignIds : undefined,
         });
 

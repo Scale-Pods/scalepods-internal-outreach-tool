@@ -28,11 +28,25 @@ import {
     DropdownMenuItem,
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from "@/components/ui/select";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import * as VisuallyHidden from "@radix-ui/react-visually-hidden";
 import { CampaignLabel } from "@/components/dashboard/campaign-badge";
 import { CampaignWhatsAppChatDetail } from "@/components/dashboard/campaign-whatsapp-chat-detail";
 import type { CampaignWaLead } from "@/lib/services/campaign-whatsapp";
+import {
+    getWhatsAppFailureBadgeClasses,
+    getWhatsAppFailureCategory,
+    getWhatsAppFailureLabel,
+    getWhatsAppFailureShortLabel,
+    getWhatsAppFailureSortRank,
+} from "@/lib/whatsapp-failure";
 import { subDays, startOfDay, endOfDay } from "date-fns";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCampaignDateRange } from "@/context/CampaignDateContext";
@@ -56,6 +70,8 @@ function CampaignWhatsAppChatInner() {
     const [campaignOptions, setCampaignOptions] = useState<{ id: string; name: string; alias?: string | null }[]>([]);
     const [selectedCampaigns, setSelectedCampaigns] = useState<string[]>([]);
     const [replyStatusFilter, setReplyStatusFilter] = useState<string[]>([]);
+    const [failureCategoryFilter, setFailureCategoryFilter] = useState<string>("all");
+    const [sortBy, setSortBy] = useState<string>("recent");
 
     const [selectedLead, setSelectedLead] = useState<CampaignWaLead | null>(null);
     const [dialogOpen, setDialogOpen] = useState(false);
@@ -106,15 +122,16 @@ function CampaignWhatsAppChatInner() {
         fetchLeads();
     }, [fetchLeads]);
 
-    // Filter leads
-    const filteredLeads = useMemo(() => {
+    // Filter leads (search + reply status first, then failure category, then sort)
+    const baseFilteredLeads = useMemo(() => {
         return leads.filter(lead => {
             if (searchQuery.trim()) {
                 const q = searchQuery.toLowerCase().trim();
                 const matches =
                     lead.fullName.toLowerCase().includes(q) ||
                     (lead.mobileNumber && lead.mobileNumber.toLowerCase().includes(q)) ||
-                    (lead.companyName && lead.companyName.toLowerCase().includes(q));
+                    (lead.companyName && lead.companyName.toLowerCase().includes(q)) ||
+                    (lead.failureReason && lead.failureReason.toLowerCase().includes(q));
                 if (!matches) return false;
             }
 
@@ -129,6 +146,39 @@ function CampaignWhatsAppChatInner() {
         });
     }, [leads, searchQuery, replyStatusFilter]);
 
+    const filteredLeads = useMemo(() => {
+        const list = baseFilteredLeads.filter(lead => {
+            if (failureCategoryFilter === "all") return true;
+            if (!lead.isFailed) return false;
+            if (failureCategoryFilter === "failed_all") return true;
+            const cat = lead.failureCategory || getWhatsAppFailureCategory(lead.failureReason);
+            return cat === failureCategoryFilter;
+        });
+
+        if (sortBy === "status_failure") {
+            const statusOrder = (l: CampaignWaLead) => {
+                if (l.isFailed) return 0;
+                if (l.hasReplied) return 3;
+                return 2;
+            };
+            return [...list].sort((a, b) => {
+                const sa = statusOrder(a);
+                const sb = statusOrder(b);
+                if (sa !== sb) return sa - sb;
+                if (a.isFailed && b.isFailed) {
+                    const fa = getWhatsAppFailureSortRank(a.failureCategory || getWhatsAppFailureCategory(a.failureReason));
+                    const fb = getWhatsAppFailureSortRank(b.failureCategory || getWhatsAppFailureCategory(b.failureReason));
+                    if (fa !== fb) return fa - fb;
+                }
+                const ta = a.lastContactedAt ? new Date(a.lastContactedAt).getTime() : 0;
+                const tb = b.lastContactedAt ? new Date(b.lastContactedAt).getTime() : 0;
+                return (isNaN(tb) ? 0 : tb) - (isNaN(ta) ? 0 : ta);
+            });
+        }
+
+        return list;
+    }, [baseFilteredLeads, failureCategoryFilter, sortBy]);
+
     // Paginated leads
     const totalPages = Math.ceil(filteredLeads.length / leadsPerPage) || 1;
     const paginatedLeads = useMemo(() => {
@@ -141,18 +191,29 @@ function CampaignWhatsAppChatInner() {
         let sentCount = 0;
         let repliedCount = 0;
         let failedCount = 0;
-        filteredLeads.forEach(l => {
+        const failedBreakdown = {
+            healthy_ecosystem: 0,
+            undeliverable: 0,
+            parameter_error: 0,
+            other: 0,
+        };
+        baseFilteredLeads.forEach(l => {
             sentCount += l.messagesSentCount;
             if (l.hasReplied) repliedCount++;
-            if (String(l.whatsappStatus || '').toUpperCase().includes('FAILED')) failedCount++;
+            if (l.isFailed || String(l.whatsappStatus || '').toUpperCase().includes('FAILED')) {
+                failedCount++;
+                const cat = l.failureCategory || getWhatsAppFailureCategory(l.failureReason);
+                failedBreakdown[cat]++;
+            }
         });
         return {
             total: filteredLeads.length,
             sentCount,
             repliedCount,
             failedCount,
+            failedBreakdown,
         };
-    }, [filteredLeads]);
+    }, [baseFilteredLeads, filteredLeads]);
 
     const handleDateUpdate = (range: any) => {
         if (range?.range?.from) {
@@ -181,12 +242,18 @@ function CampaignWhatsAppChatInner() {
         setSearchQuery("");
         setSelectedCampaigns([]);
         setReplyStatusFilter([]);
+        setFailureCategoryFilter("all");
+        setSortBy("recent");
         setDateRange(undefined);
         setCurrentPage(1);
     };
 
     const hasActiveFilters =
-        !!searchQuery || selectedCampaigns.length > 0 || replyStatusFilter.length > 0;
+        !!searchQuery ||
+        selectedCampaigns.length > 0 ||
+        replyStatusFilter.length > 0 ||
+        failureCategoryFilter !== "all" ||
+        sortBy !== "recent";
 
     const openChat = useCallback((lead: CampaignWaLead) => {
         setSelectedLead(lead);
@@ -398,12 +465,82 @@ function CampaignWhatsAppChatInner() {
                     <div className="text-xl font-bold text-slate-900 mt-1">{stats.repliedCount}</div>
                 </Card>
 
-                <Card className="border-border shadow-sm bg-white p-3">
+                <Card
+                    className={`border-border shadow-sm bg-white p-3 cursor-pointer transition-all hover:shadow-md ${
+                        failureCategoryFilter !== 'all' ? 'ring-1 ring-rose-300 bg-rose-50/20' : ''
+                    }`}
+                    onClick={() => {
+                        setFailureCategoryFilter(prev => (prev === 'failed_all' ? 'all' : 'failed_all'));
+                        setCurrentPage(1);
+                    }}
+                >
                     <div className="flex items-center justify-between">
                         <span className="text-xs text-rose-600 font-semibold uppercase">Failed Delivery</span>
                         <AlertCircle className="h-4 w-4 text-rose-500" />
                     </div>
                     <div className="text-xl font-bold text-slate-900 mt-1">{stats.failedCount}</div>
+                    {stats.failedCount > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-1" onClick={e => e.stopPropagation()}>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setFailureCategoryFilter(prev => (prev === 'healthy_ecosystem' ? 'all' : 'healthy_ecosystem'));
+                                    setCurrentPage(1);
+                                }}
+                                className={`rounded px-1.5 py-0.5 text-[10px] font-semibold border transition-colors ${
+                                    failureCategoryFilter === 'healthy_ecosystem'
+                                        ? 'bg-amber-100 text-amber-900 border-amber-300'
+                                        : 'bg-amber-50/70 text-amber-800 border-amber-200/80 hover:bg-amber-100'
+                                }`}
+                            >
+                                131049: {stats.failedBreakdown.healthy_ecosystem}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setFailureCategoryFilter(prev => (prev === 'undeliverable' ? 'all' : 'undeliverable'));
+                                    setCurrentPage(1);
+                                }}
+                                className={`rounded px-1.5 py-0.5 text-[10px] font-semibold border transition-colors ${
+                                    failureCategoryFilter === 'undeliverable'
+                                        ? 'bg-rose-100 text-rose-900 border-rose-300'
+                                        : 'bg-rose-50/70 text-rose-800 border-rose-200/80 hover:bg-rose-100'
+                                }`}
+                            >
+                                131026: {stats.failedBreakdown.undeliverable}
+                            </button>
+                            {stats.failedBreakdown.parameter_error > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setFailureCategoryFilter(prev => (prev === 'parameter_error' ? 'all' : 'parameter_error'));
+                                        setCurrentPage(1);
+                                    }}
+                                    className={`rounded px-1.5 py-0.5 text-[10px] font-semibold border transition-colors ${
+                                        failureCategoryFilter === 'parameter_error'
+                                            ? 'bg-orange-100 text-orange-900 border-orange-300'
+                                            : 'bg-orange-50/70 text-orange-800 border-orange-200/80 hover:bg-orange-100'
+                                    }`}
+                                >
+                                    Param: {stats.failedBreakdown.parameter_error}
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setFailureCategoryFilter(prev => (prev === 'other' ? 'all' : 'other'));
+                                    setCurrentPage(1);
+                                }}
+                                className={`rounded px-1.5 py-0.5 text-[10px] font-semibold border transition-colors ${
+                                    failureCategoryFilter === 'other'
+                                        ? 'bg-slate-200 text-slate-900 border-slate-400'
+                                        : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200/70'
+                                }`}
+                            >
+                                Other: {stats.failedBreakdown.other}
+                            </button>
+                        </div>
+                    )}
                 </Card>
             </div>
 
@@ -431,7 +568,7 @@ function CampaignWhatsAppChatInner() {
                     )}
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                     <Button
                         variant={replyStatusFilter.includes("Replied") ? "secondary" : "outline"}
                         size="sm"
@@ -456,6 +593,58 @@ function CampaignWhatsAppChatInner() {
                     >
                         No Reply ({leads.filter(l => !l.hasReplied).length})
                     </Button>
+
+                    <Select
+                        value={failureCategoryFilter}
+                        onValueChange={v => {
+                            setFailureCategoryFilter(v);
+                            setCurrentPage(1);
+                        }}
+                    >
+                        <SelectTrigger
+                            className={`h-8 w-[190px] text-xs font-semibold bg-white ${
+                                failureCategoryFilter !== "all"
+                                    ? "border-rose-300 bg-rose-50/50 text-rose-800"
+                                    : "border-slate-200 text-slate-700"
+                            }`}
+                        >
+                            <SelectValue placeholder="Failure Reason" />
+                        </SelectTrigger>
+                        <SelectContent>
+                            <SelectItem value="all" className="text-xs">All Failure Filter</SelectItem>
+                            <SelectItem value="failed_all" className="text-xs">
+                                All Failed ({stats.failedCount})
+                            </SelectItem>
+                            <SelectItem value="healthy_ecosystem" className="text-xs">
+                                Healthy Ecosystem (131049) ({stats.failedBreakdown.healthy_ecosystem})
+                            </SelectItem>
+                            <SelectItem value="undeliverable" className="text-xs">
+                                Undeliverable (131026) ({stats.failedBreakdown.undeliverable})
+                            </SelectItem>
+                            <SelectItem value="parameter_error" className="text-xs">
+                                Parameter Error ({stats.failedBreakdown.parameter_error})
+                            </SelectItem>
+                            <SelectItem value="other" className="text-xs">
+                                Other Errors ({stats.failedBreakdown.other})
+                            </SelectItem>
+                        </SelectContent>
+                    </Select>
+
+                    <Select
+                        value={sortBy}
+                        onValueChange={v => {
+                            setSortBy(v);
+                            setCurrentPage(1);
+                        }}
+                    >
+                        <SelectTrigger className="h-8 w-[175px] text-xs font-semibold bg-white border-slate-200 text-slate-700">
+                            <SelectValue placeholder="Sort by" />
+                        </SelectTrigger>
+                        <SelectContent>
+                            <SelectItem value="recent" className="text-xs">Most Recent</SelectItem>
+                            <SelectItem value="status_failure" className="text-xs">Status / Failure Reason</SelectItem>
+                        </SelectContent>
+                    </Select>
                 </div>
             </div>
 
@@ -541,18 +730,34 @@ function CampaignWhatsAppChatInner() {
                                             </td>
 
                                             <td className="px-4 py-3 text-center">
-                                                <Badge
-                                                    variant="outline"
-                                                    className={`text-[9px] font-bold uppercase ${
-                                                        lead.hasReplied
-                                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                                            : lead.whatsappStatus === 'FAILED'
-                                                            ? 'bg-red-50 text-red-700 border-red-200'
-                                                            : 'bg-slate-50 text-slate-600 border-slate-200'
-                                                    }`}
-                                                >
-                                                    {lead.hasReplied ? 'Replied' : lead.whatsappStatus || 'Sent'}
-                                                </Badge>
+                                                {(() => {
+                                                    const isRowFailed = !lead.hasReplied && (lead.isFailed || String(lead.whatsappStatus || '').toUpperCase().includes('FAILED'));
+                                                    const rowFailureCat = isRowFailed ? (lead.failureCategory || getWhatsAppFailureCategory(lead.failureReason)) : null;
+                                                    return (
+                                                        <div className="inline-flex flex-col items-center gap-1" title={lead.failureReason || undefined}>
+                                                            <Badge
+                                                                variant="outline"
+                                                                className={`text-[9px] font-bold uppercase ${
+                                                                    lead.hasReplied
+                                                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                                                        : isRowFailed
+                                                                        ? 'bg-red-50 text-red-700 border-red-200'
+                                                                        : 'bg-slate-50 text-slate-600 border-slate-200'
+                                                                }`}
+                                                            >
+                                                                {lead.hasReplied ? 'Replied' : lead.whatsappStatus || 'Sent'}
+                                                            </Badge>
+                                                            {isRowFailed && rowFailureCat && (
+                                                                <span
+                                                                    className={`text-[9px] font-semibold px-1.5 py-0.5 rounded border whitespace-nowrap ${getWhatsAppFailureBadgeClasses(rowFailureCat)}`}
+                                                                    title={lead.failureReason || getWhatsAppFailureLabel(rowFailureCat)}
+                                                                >
+                                                                    {getWhatsAppFailureShortLabel(rowFailureCat)}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    );
+                                                })()}
                                             </td>
 
                                             <td className="px-4 py-3 text-center font-semibold text-slate-700">

@@ -16,9 +16,11 @@ import {
     CheckCircle2,
     Flame,
     Sparkles,
+    AlertTriangle,
 } from "lucide-react";
 import { CampaignLabel } from "@/components/dashboard/campaign-badge";
 import type { CampaignWaLead } from "@/lib/services/campaign-whatsapp";
+import { getWhatsAppFailureCategory, getWhatsAppFailureLabel, getWhatsAppFailureBadgeClasses } from "@/lib/whatsapp-failure";
 
 interface CampaignWhatsAppChatDetailProps {
     lead: CampaignWaLead | null;
@@ -58,9 +60,10 @@ export function CampaignWhatsAppChatDetail({
                         content: String(m.message_text || m.text || m.rendered_text || '').trim(),
                         date: m.timestamp || m.attempted_at || null,
                         status: m.status || (isBot ? 'SENT' : null),
+                        error: m.error ? String(m.error).trim() : null,
                     };
                 })
-                .filter(m => Boolean(m.content));
+                .filter(m => Boolean(m.content || m.error));
         }
         return [];
     }, [lead]);
@@ -182,6 +185,9 @@ export function CampaignWhatsAppChatDetail({
                         ) : (
                             messages.map((msg, idx) => {
                                 const isUser = msg.type === 'user';
+                                const isFailedMsg = !isUser && (Boolean(msg.error) || String(msg.status || '').toUpperCase().includes('FAILED'));
+                                const msgErrorText = msg.error || (isFailedMsg ? lead.failureReason : null);
+                                const msgFailureCategory = isFailedMsg ? getWhatsAppFailureCategory(msgErrorText) : null;
                                 const tsPill = !isUser && msg.status ? renderStatusPill(String(msg.status)) : null;
                                 const formattedDate = formatMessageDate(msg.date);
 
@@ -194,13 +200,15 @@ export function CampaignWhatsAppChatDetail({
                                             className={`max-w-[85%] rounded-2xl p-4 shadow-sm transition-all ${
                                                 isUser
                                                     ? 'bg-slate-100 text-slate-900 border border-slate-200 rounded-tl-none'
+                                                    : isFailedMsg
+                                                    ? 'bg-rose-700 text-white rounded-tr-none'
                                                     : 'bg-emerald-600 text-white rounded-tr-none'
                                             }`}
                                         >
                                             <div className="flex items-center justify-between mb-2 gap-3">
                                                 <span
                                                     className={`text-[10px] font-bold uppercase tracking-wide flex items-center gap-1 ${
-                                                        isUser ? 'text-slate-600' : 'text-emerald-100'
+                                                        isUser ? 'text-slate-600' : isFailedMsg ? 'text-rose-100' : 'text-emerald-100'
                                                     }`}
                                                 >
                                                     {isUser ? (
@@ -216,6 +224,19 @@ export function CampaignWhatsAppChatDetail({
                                                 {msg.content}
                                             </p>
                                         </div>
+                                        {isFailedMsg && (
+                                            <div className="mt-1.5 max-w-[85%] rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 flex items-start gap-2 shadow-xs">
+                                                <AlertTriangle className="h-3.5 w-3.5 text-rose-600 shrink-0 mt-0.5" />
+                                                <div className="min-w-0 space-y-0.5">
+                                                    <div className="font-bold text-[10px] uppercase tracking-wider text-rose-700">
+                                                        {getWhatsAppFailureLabel(msgFailureCategory)}
+                                                    </div>
+                                                    <p className="text-[11px] leading-snug break-words text-rose-900">
+                                                        {msgErrorText || "Delivery failed (no detailed Meta error recorded)."}
+                                                    </p>
+                                                </div>
+                                            </div>
+                                        )}
                                         {formattedDate && (
                                             <span className="text-[10px] text-slate-400 mt-1 px-1">
                                                 {formattedDate}
@@ -267,11 +288,29 @@ export function CampaignWhatsAppChatDetail({
                                 </div>
                                 <div>
                                     <span className="text-[10px] font-bold text-slate-400 uppercase">WhatsApp Status</span>
-                                    <div className="font-semibold text-xs mt-0.5">
-                                        <Badge variant="outline" className="uppercase font-bold text-[10px]">
+                                    <div className="font-semibold text-xs mt-0.5 flex flex-wrap items-center gap-1.5">
+                                        <Badge
+                                            variant="outline"
+                                            className={`uppercase font-bold text-[10px] ${
+                                                lead.isFailed ? 'bg-rose-50 text-rose-700 border-rose-200' : ''
+                                            }`}
+                                        >
                                             {lead.whatsappStatus || 'None'}
                                         </Badge>
+                                        {lead.isFailed && lead.failureCategory && (
+                                            <Badge
+                                                variant="outline"
+                                                className={`text-[10px] font-semibold ${getWhatsAppFailureBadgeClasses(lead.failureCategory)}`}
+                                            >
+                                                {getWhatsAppFailureLabel(lead.failureCategory)}
+                                            </Badge>
+                                        )}
                                     </div>
+                                    {lead.isFailed && lead.failureReason && (
+                                        <div className="mt-2 rounded-lg border border-rose-200 bg-rose-50/70 p-2 text-[11px] text-rose-800 leading-snug break-words">
+                                            {lead.failureReason}
+                                        </div>
+                                    )}
                                 </div>
                                 {lead.leadClassification && (
                                     <div>

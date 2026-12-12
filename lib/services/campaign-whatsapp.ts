@@ -1,5 +1,10 @@
 import { supabaseAdmin } from '@/lib/supabase';
 import { campaignColor, getCampaignAliasMap, resolveCampaignAliasFromMap, type CampaignColor } from '@/lib/services/campaigns';
+import {
+    getWhatsAppFailureCategory,
+    getWhatsAppFailureSortRank,
+    type WhatsAppFailureCategory,
+} from '@/lib/whatsapp-failure';
 
 export interface CampaignWaMessage {
     id?: string;
@@ -26,6 +31,7 @@ export interface CampaignWaTimelineItem {
     content: string;
     date: string | null;
     status?: string | null;
+    error?: string | null;
     step?: number;
     metadata?: Record<string, any>;
     isInitial?: boolean;
@@ -59,6 +65,9 @@ export interface CampaignWaLead {
     repliesCount: number;
     hasReplied: boolean;
     isContacted: boolean;
+    isFailed: boolean;
+    failureReason: string | null;
+    failureCategory: WhatsAppFailureCategory | null;
     isPf: boolean;
     isPositive: boolean;
     leadClassification?: string | null;
@@ -338,21 +347,25 @@ export function buildCampaignWaTimeline(
     // 1. Outgoing bot messages from whatsapp_outreach_message
     outreach.forEach((m, idx) => {
         if (!isValidWaMessageObject(m)) return;
-        const text = m.rendered_text || m.text || m.message_text || m.message || '';
-        if (!text.trim()) return;
+        const errText = m.error ? String(m.error).trim() : null;
+        const statusUpper = String(m.status || '').toUpperCase();
+        const rawText = m.rendered_text || m.text || m.message_text || m.message || '';
+        const contentText = rawText.trim() || (errText || statusUpper.includes('FAILED') ? '[Outbound WhatsApp message failed]' : '');
+        if (!contentText) return;
         const date = m.attempted_at || m.timestamp || null;
         const stepNum = typeof m.step === 'number' ? m.step : idx + 1;
         const msgId = m.id || m.message_id || m.provider_message_id;
         if (msgId) seenIds.add(String(msgId).trim());
-        seenContentTimeKeys.add(`${text.trim()}|${date || ''}`);
+        seenContentTimeKeys.add(`${contentText}|${date || ''}`);
 
         timeline.push({
             id: msgId || `outreach-step-${stepNum}-${idx}`,
             type: 'bot',
             label: `Bot Outreach Step ${stepNum}`,
-            content: text.trim(),
+            content: contentText,
             date,
             status: m.status || 'SENT',
+            error: errText,
             step: stepNum,
             metadata: m.metadata,
             isInitial: stepNum === 1 || idx === 0,
@@ -362,13 +375,16 @@ export function buildCampaignWaTimeline(
     // 2. Both incoming customer replies and outgoing AI bot replies from whatsapp_conversation
     conversation.forEach((m, idx) => {
         if (!isValidWaMessageObject(m)) return;
-        const text = m.message_text || m.text || m.rendered_text || m.message || '';
-        if (!text.trim()) return;
+        const errText = m.error ? String(m.error).trim() : null;
+        const statusUpper = String(m.status || '').toUpperCase();
+        const rawText = m.message_text || m.text || m.rendered_text || m.message || '';
+        const contentText = rawText.trim() || (errText || statusUpper.includes('FAILED') ? '[Outbound WhatsApp message failed]' : '');
+        if (!contentText) return;
         const date = m.timestamp || m.attempted_at || null;
         const msgId = m.id || m.message_id || m.provider_message_id;
 
         if (msgId && seenIds.has(String(msgId).trim())) return;
-        if (seenContentTimeKeys.has(`${text.trim()}|${date || ''}`)) return;
+        if (seenContentTimeKeys.has(`${contentText}|${date || ''}`)) return;
         if (msgId) seenIds.add(String(msgId).trim());
 
         const bot = isBotReply(m);
@@ -379,9 +395,10 @@ export function buildCampaignWaTimeline(
             id: msgId || `${bot ? 'bot' : 'reply'}-${idx}`,
             type: bot ? 'bot' : 'user',
             label: bot ? 'AI Bot Reply' : 'Customer Reply',
-            content: text.trim(),
+            content: contentText,
             date,
             status: m.status || (bot ? 'SENT' : null),
+            error: errText,
             metadata: m.metadata,
             isInitial: false,
         });
@@ -471,6 +488,30 @@ export function normalizeCampaignWaLead(row: any, dateRange?: { fromIso?: string
     // 4. Chronological timeline
     const timeline = buildCampaignWaTimeline(row.whatsapp_outreach_message, dedupedConversation);
 
+    // 5. Resolve failure status & latest error string from JSONB items
+    const isFailed = String(derivedStatus || '').toUpperCase().includes('FAILED');
+    let failureReason: string | null = null;
+    for (let i = timeline.length - 1; i >= 0; i--) {
+        const item = timeline[i];
+        if (item.type === 'bot' && item.error && item.error.trim()) {
+            failureReason = item.error.trim();
+            break;
+        }
+    }
+    if (!failureReason) {
+        const allItems = [...dedupedConversation, ...rawOutreach];
+        for (let i = allItems.length - 1; i >= 0; i--) {
+            const errVal = allItems[i]?.error;
+            if (errVal && String(errVal).trim()) {
+                failureReason = String(errVal).trim();
+                break;
+            }
+        }
+    }
+    const failureCategory: WhatsAppFailureCategory | null = isFailed
+        ? getWhatsAppFailureCategory(failureReason)
+        : null;
+
     // Best last contacted date
     let lastContacted = row.last_contacted_at || null;
     if (!lastContacted && timeline.length > 0) {
@@ -507,6 +548,9 @@ export function normalizeCampaignWaLead(row: any, dateRange?: { fromIso?: string
         repliesCount,
         hasReplied,
         isContacted,
+        isFailed,
+        failureReason,
+        failureCategory,
         isPf: isPfLead(row),
         isPositive: isPositiveLead(row),
         leadClassification: getLeadClassification({
@@ -525,6 +569,8 @@ export interface CampaignWaFilterParams {
     to?: string;
     replyStatus?: string; // 'replied' | 'not_replied' | 'all'
     leadStatus?: string;  // 'pf' | 'positive' | 'all'
+    failureCategory?: string; // 'all' | 'failed_all' | 'healthy_ecosystem' | 'undeliverable' | 'parameter_error' | 'other'
+    sortBy?: string; // 'recent' | 'status_failure'
     page?: number;
     pageSize?: number;
 }
@@ -595,11 +641,76 @@ async function fetchWaLeadsNormalized(filters: Pick<CampaignWaFilterParams, 'fro
     }
 
     const dateRange = (filters.from || filters.to) ? { fromIso: filters.from, toIso: filters.to } : undefined;
-    return (leads || []).map(row => {
-        const normalized = normalizeCampaignWaLead(row, dateRange);
-        normalized.campaignAlias = resolveCampaignAliasFromMap(normalized.campaignId, normalized.campaignKey, aliasMap, row.assigned_lead);
-        return normalized;
+    const normalized = (leads || []).map(row => {
+        const item = normalizeCampaignWaLead(row, dateRange);
+        item.campaignAlias = resolveCampaignAliasFromMap(item.campaignId, item.campaignKey, aliasMap, row.assigned_lead);
+        return item;
     });
+
+    await enrichLeadsWithWhatsappFailureLogs(normalized);
+    return normalized;
+}
+
+/** Backfills error_details from public.outreach_whatsapp_logs for failed leads
+ *  or failed timeline items whose JSONB payload omitted item.error. */
+async function enrichLeadsWithWhatsappFailureLogs(leads: CampaignWaLead[]): Promise<void> {
+    const targetLeads = leads.filter(l =>
+        l.isFailed || l.timeline.some(m => String(m.status || '').toUpperCase().includes('FAILED') && !m.error)
+    );
+    if (targetLeads.length === 0) return;
+
+    const leadIds = Array.from(new Set(targetLeads.map(l => l.id).filter(Boolean)));
+    const logsByLead = new Map<string, { error_details: string; sequence_step: number | null; attempted_at: string | null }[]>();
+
+    // Chunk .in() queries cleanly to avoid overly long URLs
+    const CHUNK = 200;
+    for (let i = 0; i < leadIds.length; i += CHUNK) {
+        const slice = leadIds.slice(i, i + CHUNK);
+        const { data: logs, error } = await supabaseAdmin
+            .from('outreach_whatsapp_logs')
+            .select('lead_id, sequence_step, error_details, attempted_at, send_status')
+            .in('lead_id', slice)
+            .ilike('send_status', 'failed')
+            .not('error_details', 'is', null)
+            .order('attempted_at', { ascending: false });
+
+        if (error) {
+            console.error('[campaign-whatsapp] outreach_whatsapp_logs enrichment warning:', error.message);
+            continue;
+        }
+        for (const row of logs || []) {
+            const errDetail = row.error_details ? String(row.error_details).trim() : '';
+            if (!errDetail || !row.lead_id) continue;
+            const arr = logsByLead.get(row.lead_id) || [];
+            arr.push({
+                error_details: errDetail,
+                sequence_step: row.sequence_step ?? null,
+                attempted_at: row.attempted_at ?? null,
+            });
+            logsByLead.set(row.lead_id, arr);
+        }
+    }
+
+    for (const lead of targetLeads) {
+        const logs = logsByLead.get(lead.id);
+        if (!logs || logs.length === 0) continue;
+
+        if (!lead.failureReason) {
+            lead.failureReason = logs[0].error_details;
+            if (lead.isFailed) {
+                lead.failureCategory = getWhatsAppFailureCategory(lead.failureReason);
+            }
+        }
+
+        // Fill missing error text on failed timeline bubbles
+        for (const msg of lead.timeline) {
+            const isMsgFailed = String(msg.status || '').toUpperCase().includes('FAILED');
+            if (isMsgFailed && !msg.error) {
+                const stepMatch = msg.step ? logs.find(l => l.sequence_step === msg.step) : null;
+                msg.error = (stepMatch || logs[0]).error_details;
+            }
+        }
+    }
 }
 
 /** Applies campaign (and, for the leads list, search/reply/PF/positive) filters
@@ -746,12 +857,59 @@ export async function getCampaignWaLeads(filters: CampaignWaFilterParams = {}) {
         leads = leads.filter(l => l.isPositive);
     }
 
-    // Sort by lastContactedAt descending
-    leads.sort((a, b) => {
-        const timeA = a.lastContactedAt ? parseSafeTimestamp(a.lastContactedAt) : 0;
-        const timeB = b.lastContactedAt ? parseSafeTimestamp(b.lastContactedAt) : 0;
-        return timeB - timeA;
-    });
+    // Compute failed breakdown before applying failureCategory filter
+    const failedSummary = {
+        totalFailed: 0,
+        healthy_ecosystem: 0,
+        undeliverable: 0,
+        parameter_error: 0,
+        other: 0,
+    };
+    for (const l of leads) {
+        if (l.isFailed) {
+            failedSummary.totalFailed++;
+            const cat = l.failureCategory || 'other';
+            failedSummary[cat]++;
+        }
+    }
+
+    // Apply failure category filter
+    if (filters.failureCategory && filters.failureCategory !== 'all') {
+        if (filters.failureCategory === 'failed_all') {
+            leads = leads.filter(l => l.isFailed);
+        } else {
+            leads = leads.filter(l => l.isFailed && l.failureCategory === filters.failureCategory);
+        }
+    }
+
+    // Sort
+    if (filters.sortBy === 'status_failure') {
+        const statusOrder = (l: CampaignWaLead) => {
+            if (l.isFailed) return 0;
+            if (l.hasReplied) return 3;
+            return 2;
+        };
+        leads.sort((a, b) => {
+            const sa = statusOrder(a);
+            const sb = statusOrder(b);
+            if (sa !== sb) return sa - sb;
+            if (a.isFailed && b.isFailed) {
+                const fa = getWhatsAppFailureSortRank(a.failureCategory);
+                const fb = getWhatsAppFailureSortRank(b.failureCategory);
+                if (fa !== fb) return fa - fb;
+            }
+            const timeA = a.lastContactedAt ? parseSafeTimestamp(a.lastContactedAt) : 0;
+            const timeB = b.lastContactedAt ? parseSafeTimestamp(b.lastContactedAt) : 0;
+            return timeB - timeA;
+        });
+    } else {
+        // Sort by lastContactedAt descending
+        leads.sort((a, b) => {
+            const timeA = a.lastContactedAt ? parseSafeTimestamp(a.lastContactedAt) : 0;
+            const timeB = b.lastContactedAt ? parseSafeTimestamp(b.lastContactedAt) : 0;
+            return timeB - timeA;
+        });
+    }
 
     const totalCount = leads.length;
     const startIndex = (page - 1) * pageSize;
@@ -763,6 +921,7 @@ export async function getCampaignWaLeads(filters: CampaignWaFilterParams = {}) {
         page,
         pageSize,
         totalPages: Math.ceil(totalCount / pageSize) || 1,
+        failedSummary,
     };
 }
 
@@ -783,6 +942,7 @@ export async function getCampaignWaLeadDetail(leadId: string): Promise<CampaignW
 
     const normalized = normalizeCampaignWaLead(data);
     normalized.campaignAlias = resolveCampaignAliasFromMap(normalized.campaignId, normalized.campaignKey, aliasMap, data.assigned_lead);
+    await enrichLeadsWithWhatsappFailureLogs([normalized]);
     return normalized;
 }
 
@@ -808,6 +968,7 @@ export async function getCampaignWaLeadDetailByPhone(phone: string): Promise<Cam
 
     const normalized = normalizeCampaignWaLead(data);
     normalized.campaignAlias = resolveCampaignAliasFromMap(normalized.campaignId, normalized.campaignKey, aliasMap, data.assigned_lead);
+    await enrichLeadsWithWhatsappFailureLogs([normalized]);
     return normalized;
 }
 
