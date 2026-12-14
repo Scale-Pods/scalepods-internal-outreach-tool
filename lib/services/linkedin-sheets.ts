@@ -4,20 +4,22 @@
 
 const SHEET_ID = process.env.LINKEDIN_SHEET_ID || '1JYPKybN07Ee41-LpQzIj6axwHj5MmWKeLhX_pLYoQfk';
 
-// The sheet now splits Leads and Conversations into batches:
-// - "Leads" / "Old Conversations" (Old batch)
-// - "New Leads" / "New Conversations" (New batch)
-// - "New Leads_1" / "New Conversations_1" (New_1 batch)
-// Quota Tracker is unchanged.
-const OLD_LEADS_SHEET_NAME = 'Leads';
-const NEW_LEADS_SHEET_NAME = 'New Leads';
-const NEW_LEADS_1_SHEET_NAME = 'New Leads_1';
-const OLD_CONVERSATIONS_SHEET_NAME = 'Old Conversations';
-const NEW_CONVERSATIONS_SHEET_NAME = 'New Conversations';
-const NEW_CONVERSATIONS_1_SHEET_NAME = 'New Conversations_1';
+// The sheet splits Leads and Conversations into batches, one tab each; Quota Tracker
+// is shared. Tab names must match exactly: gviz silently returns the first tab
+// for a name that doesn't exist.
+export const LINKEDIN_BATCHES = [
+    { id: 'old', label: 'Old', leadsSheet: 'Old Leads', conversationsSheet: 'Old Conversations' },
+    { id: 'new', label: 'New', leadsSheet: 'New Leads', conversationsSheet: 'New Conversations' },
+    { id: 'new_1', label: 'New 1', leadsSheet: 'New Leads_1', conversationsSheet: 'New Conversations_1' },
+    { id: 'us_ecom', label: 'US Ecom', leadsSheet: 'ScalePods_US_Ecom', conversationsSheet: 'ScalePods_US_Ecom_Conversations' },
+] as const;
 const QUOTA_SHEET_NAME = 'Quota Tracker';
 
-export type DataBatch = 'old' | 'new' | 'new_1';
+export type DataBatch = (typeof LINKEDIN_BATCHES)[number]['id'];
+
+export function getBatchLabel(batch: DataBatch): string {
+    return LINKEDIN_BATCHES.find(b => b.id === batch)?.label ?? batch;
+}
 
 // Known LinkedIn sender accounts (Account ID -> display name), shared across
 // Dashboard / Chat / Leads / Analytics so every page bifurcates data the same way.
@@ -52,6 +54,12 @@ export const LINKEDIN_ACCOUNTS: LinkedInAccount[] = [
         accountIds: ['TzfoLZKqRmun89zQUVCSzw'],
         name: 'Divit Chandak',
         color: 'amber',
+    },
+    {
+        accountId: 'v903LedUQE624H2BxuSNBg',
+        accountIds: ['v903LedUQE624H2BxuSNBg'],
+        name: 'Rakshan Buch',
+        color: 'cyan',
     },
 ];
 
@@ -303,7 +311,7 @@ interface GlobalLinkedInServerCache {
     parsedLeads?: { timestamp: number; data: LinkedInLead[] };
     parsedConversations?: { timestamp: number; data: LinkedInMessage[] };
     parsedQuota?: { timestamp: number; data: LinkedInQuota[] };
-    parsedThreads?: { timestamp: number; data: LinkedInConversationThread[] };
+    parsedThreads?: { messages: LinkedInMessage[]; leads: LinkedInLead[]; data: LinkedInConversationThread[] };
 }
 
 const globalForLinkedIn = globalThis as unknown as {
@@ -408,23 +416,15 @@ function rowsToObjects<T>(rows: string[][], columnMap: Record<string, keyof T>, 
     });
 }
 
-/** Fetches "Leads" (old), "New Leads" (new), and "New Leads_1" (new_1) tabs and merges them, each row tagged with its batch. */
+/** Fetches every batch's leads tab and merges them, each row tagged with its batch. */
 export async function getLinkedInLeads(force = false): Promise<LinkedInLead[]> {
     const now = Date.now();
     if (!force && serverCache.parsedLeads && now - serverCache.parsedLeads.timestamp < SHEET_CACHE_TTL_MS) {
         return serverCache.parsedLeads.data;
     }
 
-    const [oldRows, newRows, new1Rows] = await Promise.all([
-        fetchSheetRows(OLD_LEADS_SHEET_NAME, force),
-        fetchSheetRows(NEW_LEADS_SHEET_NAME, force),
-        fetchSheetRows(NEW_LEADS_1_SHEET_NAME, force),
-    ]);
-    const leads = [
-        ...rowsToObjects<LinkedInLead>(oldRows, LEADS_COLUMNS, 'old'),
-        ...rowsToObjects<LinkedInLead>(newRows, LEADS_COLUMNS, 'new'),
-        ...rowsToObjects<LinkedInLead>(new1Rows, LEADS_COLUMNS, 'new_1'),
-    ];
+    const sheets = await Promise.all(LINKEDIN_BATCHES.map(b => fetchSheetRows(b.leadsSheet, force)));
+    const leads = LINKEDIN_BATCHES.flatMap((b, i) => rowsToObjects<LinkedInLead>(sheets[i], LEADS_COLUMNS, b.id));
     for (const lead of leads) {
         lead.invitationSentAt = extractSnowflakeDate(lead.invitationId) || '';
     }
@@ -433,23 +433,15 @@ export async function getLinkedInLeads(force = false): Promise<LinkedInLead[]> {
     return leads;
 }
 
-/** Fetches "Old Conversations", "New Conversations", and "New Conversations_1" tabs and merges them, each row tagged with its batch. */
+/** Fetches every batch's conversations tab and merges them, each row tagged with its batch. */
 export async function getLinkedInConversations(force = false): Promise<LinkedInMessage[]> {
     const now = Date.now();
     if (!force && serverCache.parsedConversations && now - serverCache.parsedConversations.timestamp < SHEET_CACHE_TTL_MS) {
         return serverCache.parsedConversations.data;
     }
 
-    const [oldRows, newRows, new1Rows] = await Promise.all([
-        fetchSheetRows(OLD_CONVERSATIONS_SHEET_NAME, force),
-        fetchSheetRows(NEW_CONVERSATIONS_SHEET_NAME, force),
-        fetchSheetRows(NEW_CONVERSATIONS_1_SHEET_NAME, force),
-    ]);
-    const messages = [
-        ...rowsToObjects<LinkedInMessage>(oldRows, CONVERSATIONS_COLUMNS, 'old'),
-        ...rowsToObjects<LinkedInMessage>(newRows, CONVERSATIONS_COLUMNS, 'new'),
-        ...rowsToObjects<LinkedInMessage>(new1Rows, CONVERSATIONS_COLUMNS, 'new_1'),
-    ];
+    const sheets = await Promise.all(LINKEDIN_BATCHES.map(b => fetchSheetRows(b.conversationsSheet, force)));
+    const messages = LINKEDIN_BATCHES.flatMap((b, i) => rowsToObjects<LinkedInMessage>(sheets[i], CONVERSATIONS_COLUMNS, b.id));
 
     serverCache.parsedConversations = { timestamp: Date.now(), data: messages };
     return messages;
@@ -491,12 +483,19 @@ export function buildConversationThreads(
     leads: LinkedInLead[],
     force = false
 ): LinkedInConversationThread[] {
-    const now = Date.now();
-    if (!force && serverCache.parsedThreads && now - serverCache.parsedThreads.timestamp < SHEET_CACHE_TTL_MS) {
-        return serverCache.parsedThreads.data;
+    // Reuse only for the very same input arrays, so filtered inputs are always regrouped.
+    const cached = serverCache.parsedThreads;
+    if (!force && cached && cached.messages === messages && cached.leads === leads) {
+        return cached.data;
     }
 
-    const leadsByPersonId = new Map(leads.map(l => [l.personId, l]));
+    // The same person can be listed in several batches, often without an Account ID.
+    // Prefer the lead from the message's own batch, then any row that names a sender.
+    const leadsByBatchPerson = new Map(leads.map(l => [`${l.batch}:${l.personId}`, l]));
+    const leadsByPersonId = new Map<string, LinkedInLead>();
+    for (const l of leads) {
+        if (l.accountId || !leadsByPersonId.has(l.personId)) leadsByPersonId.set(l.personId, l);
+    }
     const threads = new Map<string, LinkedInConversationThread>();
 
     for (const msg of messages) {
@@ -504,7 +503,8 @@ export function buildConversationThreads(
         if (!msg.chatId && !msg.personId) continue;
         let thread = threads.get(key);
         if (!thread) {
-            const lead = leadsByPersonId.get(msg.personId) || null;
+            const sameBatch = leadsByBatchPerson.get(`${msg.batch}:${msg.personId}`);
+            const lead = (sameBatch?.accountId ? sameBatch : leadsByPersonId.get(msg.personId)) || null;
             thread = {
                 batch: msg.batch,
                 chatId: msg.chatId,
@@ -536,6 +536,6 @@ export function buildConversationThreads(
         return (isNaN(dateB) ? 0 : dateB) - (isNaN(dateA) ? 0 : dateA);
     });
 
-    serverCache.parsedThreads = { timestamp: Date.now(), data: result };
+    serverCache.parsedThreads = { messages, leads, data: result };
     return result;
 }

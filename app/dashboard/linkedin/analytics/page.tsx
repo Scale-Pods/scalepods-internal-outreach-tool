@@ -10,7 +10,7 @@ import { TrendingUp, Users, MessageSquare, Send, RefreshCw, Gauge, Reply, Chevro
 import { Button } from "@/components/ui/button";
 import { SPLoader } from "@/components/sp-loader";
 import { cn } from "@/lib/utils";
-import { LINKEDIN_ACCOUNTS, getAccountMeta, buildConversationThreads, isDateInRange, isLeadInDateRange, normalizeDateBoundary, type LinkedInQuota, type LinkedInLead, type LinkedInMessage, type DataBatch } from "@/lib/services/linkedin-sheets";
+import { LINKEDIN_ACCOUNTS, LINKEDIN_BATCHES, getBatchLabel, getAccountMeta, buildConversationThreads, isDateInRange, isLeadInDateRange, normalizeDateBoundary, type LinkedInQuota, type LinkedInLead, type LinkedInMessage, type DataBatch } from "@/lib/services/linkedin-sheets";
 import { LinkedInAccountBadge, LinkedInBatchBadge, accountColorClasses, batchColorClasses } from "@/components/dashboard/linkedin-account-badge";
 import { DateRangePicker } from "@/components/ui/date-range-picker";
 import { useCampaignDateRange } from "@/context/CampaignDateContext";
@@ -20,6 +20,7 @@ const BATCH_HEX: Record<DataBatch, string> = {
     old: '#f59e0b',
     new: '#14b8a6',
     new_1: '#6366f1',
+    us_ecom: '#d946ef',
 };
 
 const ACCOUNT_HEX: Record<string, string> = {
@@ -27,6 +28,7 @@ const ACCOUNT_HEX: Record<string, string> = {
     violet: '#8b5cf6',
     emerald: '#10b981',
     amber: '#f59e0b',
+    cyan: '#06b6d4',
     slate: '#94a3b8',
 };
 
@@ -158,10 +160,9 @@ export default function LinkedInAnalyticsPage() {
     // Bifurcation by LinkedIn sender Account ID, joined across Leads, Conversations & Quota Tracker.
     const threads = useMemo(() => buildConversationThreads(filteredData.messages, filteredData.leads), [filteredData.messages, filteredData.leads]);
 
-    // Batch bifurcation — "Leads"/"Old Conversations" (Old) vs "New Leads"/"New Conversations" (New)
-    // vs "New Leads_1"/"New Conversations_1" (New 1) sheet tabs. Quota Tracker has no batch split.
+    // Batch bifurcation, one row per sheet batch. Quota Tracker has no batch split.
     const batchBreakdown = useMemo(() => {
-        return (['old', 'new', 'new_1'] as const).map(batch => {
+        return LINKEDIN_BATCHES.map(({ id: batch }) => {
             const batchLeads = filteredData.leads.filter(l => l.batch === batch);
             const batchConnected = batchLeads.filter(l => l.status.trim() && l.connectionStatus.trim()).length;
             const batchRequestsSent = batchLeads.filter(l => l.status.trim()).length;
@@ -305,14 +306,14 @@ export default function LinkedInAnalyticsPage() {
             <Card className="border-slate-200/60 shadow-sm bg-white overflow-hidden">
                 <CardHeader className="px-6 py-4 border-b border-slate-50">
                     <CardTitle className="text-sm font-bold text-slate-800">Data by Batch</CardTitle>
-                    <CardDescription className="text-[11px]">Old vs New vs New 1 batch performance breakdown</CardDescription>
+                    <CardDescription className="text-[11px]">Old, New, New 1 and US Ecom batch performance breakdown</CardDescription>
                 </CardHeader>
                 <CardContent className="p-6 space-y-6">
                     <div className="h-[220px] w-full">
                         <ResponsiveContainer width="100%" height="100%">
                             <BarChart data={batchBreakdown} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
                                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-                                <XAxis dataKey="batch" axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: '#64748b' }} dy={10} tickFormatter={(v) => v === 'new_1' ? 'New 1' : v === 'new' ? 'New' : 'Old'} />
+                                <XAxis dataKey="batch" axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: '#64748b' }} dy={10} tickFormatter={getBatchLabel} />
                                 <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: '#64748b' }} width={35} />
                                 <Tooltip
                                     cursor={{ fill: '#f8fafc' }}

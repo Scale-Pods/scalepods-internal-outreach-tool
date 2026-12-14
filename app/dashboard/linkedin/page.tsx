@@ -229,7 +229,7 @@ export default function LinkedInDashboardPage() {
                     <div className="flex items-center justify-between mb-5">
                         <div>
                             <h3 className="text-base font-bold text-slate-900">Data by Batch</h3>
-                            <p className="text-xs text-slate-500 mt-0.5">Old vs New vs New 1 batch performance breakdown</p>
+                            <p className="text-xs text-slate-500 mt-0.5">Old, New, New 1 and US Ecom batch performance breakdown</p>
                         </div>
                         <Users className="h-4 w-4 text-slate-400" />
                     </div>

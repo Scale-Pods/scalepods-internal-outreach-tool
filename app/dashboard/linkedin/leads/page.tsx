@@ -13,8 +13,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { SPLoader } from "@/components/sp-loader";
 import { cn } from "@/lib/utils";
-import { LINKEDIN_ACCOUNTS, getAccountMeta, isDateInRange, isLeadInDateRange, normalizeDateBoundary, type LinkedInLead, type DataBatch } from "@/lib/services/linkedin-sheets";
-import { LinkedInAccountBadge, LinkedInBatchBadge } from "@/components/dashboard/linkedin-account-badge";
+import { LINKEDIN_ACCOUNTS, LINKEDIN_BATCHES, getAccountMeta, isDateInRange, isLeadInDateRange, normalizeDateBoundary, type LinkedInLead, type DataBatch } from "@/lib/services/linkedin-sheets";
+import { LinkedInAccountBadge, LinkedInBatchBadge, BATCH_ACTIVE_TEXT } from "@/components/dashboard/linkedin-account-badge";
 import { DateRangePicker } from "@/components/ui/date-range-picker";
 import { useCampaignDateRange } from "@/context/CampaignDateContext";
 import { getLinkedInClientCache, fetchLinkedInClient, prefetchLinkedInSections } from "@/lib/services/linkedin-client-cache";
@@ -170,24 +170,15 @@ export default function LinkedInLeadsPage() {
                     >
                         All
                     </button>
-                    <button
-                        onClick={() => toggleBatchFilter('old')}
-                        className={`px-3 py-1 rounded-md text-xs font-bold transition-all ${batchFilter.includes('old') ? 'bg-white text-amber-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
-                    >
-                        Old
-                    </button>
-                    <button
-                        onClick={() => toggleBatchFilter('new')}
-                        className={`px-3 py-1 rounded-md text-xs font-bold transition-all ${batchFilter.includes('new') ? 'bg-white text-teal-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
-                    >
-                        New
-                    </button>
-                    <button
-                        onClick={() => toggleBatchFilter('new_1')}
-                        className={`px-3 py-1 rounded-md text-xs font-bold transition-all ${batchFilter.includes('new_1') ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
-                    >
-                        New 1
-                    </button>
+                    {LINKEDIN_BATCHES.map(b => (
+                        <button
+                            key={b.id}
+                            onClick={() => toggleBatchFilter(b.id)}
+                            className={`px-3 py-1 rounded-md text-xs font-bold whitespace-nowrap transition-all ${batchFilter.includes(b.id) ? `bg-white shadow-sm ${BATCH_ACTIVE_TEXT[b.id]}` : 'text-slate-500 hover:text-slate-700'}`}
+                        >
+                            {b.label}
+                        </button>
+                    ))}
                 </div>
 
                 <DropdownMenu>

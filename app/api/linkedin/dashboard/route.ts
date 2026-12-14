@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import {
     getLinkedInLeads, getLinkedInConversations, getLinkedInQuota,
-    buildConversationThreads, LINKEDIN_ACCOUNTS, getAccountMeta, isDateInRange,
+    buildConversationThreads, LINKEDIN_ACCOUNTS, LINKEDIN_BATCHES, getAccountMeta, isDateInRange,
     isLeadInDateRange, normalizeDateBoundary, clearLinkedInCache,
 } from '@/lib/services/linkedin-sheets';
 
@@ -56,9 +56,9 @@ export async function GET(req: Request) {
 
         const threads = buildConversationThreads(messages, leads);
 
-        // Batch bifurcation across Leads and Conversations ("Leads", "New Leads", "New Leads_1").
+        // Batch bifurcation across the Leads and Conversations tabs.
         // Quota Tracker has no batch split, so it's left out of this breakdown.
-        const batchBreakdown = (['old', 'new', 'new_1'] as const).map(batch => {
+        const batchBreakdown = LINKEDIN_BATCHES.map(({ id: batch }) => {
             const batchLeads = leads.filter(l => l.batch === batch);
             const batchConnected = batchLeads.filter(l => l.status.trim() && l.connectionStatus.trim()).length;
             const batchRequestsSent = batchLeads.filter(l => l.status.trim()).length;

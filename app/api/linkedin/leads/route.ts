@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { streamedJson } from '@/lib/api/streamed-json';
 import { getLinkedInLeads, LINKEDIN_ACCOUNTS, clearLinkedInCache } from '@/lib/services/linkedin-sheets';
 
 export async function GET(req: Request) {
@@ -9,9 +10,9 @@ export async function GET(req: Request) {
             clearLinkedInCache();
         }
         const leads = await getLinkedInLeads(refresh);
-        return NextResponse.json(
+        return streamedJson(
             { data: leads, accounts: LINKEDIN_ACCOUNTS },
-            { headers: { 'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=180' } }
+            { 'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=180' }
         );
     } catch (error: any) {
         return NextResponse.json({ data: [], accounts: LINKEDIN_ACCOUNTS, error: error.message }, { status: 500 });
