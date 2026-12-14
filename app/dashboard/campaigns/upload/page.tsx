@@ -10,7 +10,7 @@ import {
 } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import {
-    UploadCloud, FileSpreadsheet, ChevronLeft, Loader2, CheckCircle2, AlertTriangle, X, Megaphone, MessageSquare, ArrowRight,
+    UploadCloud, FileSpreadsheet, ChevronLeft, Loader2, CheckCircle2, AlertTriangle, X, Megaphone, MessageSquare, ArrowRight, Mail, PhoneCall, Check,
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import { WhatsAppCampaignStudio } from "@/components/campaigns/whatsapp-campaign-studio";
@@ -25,6 +25,34 @@ const SOURCE_OPTIONS = [
     { value: "manual", label: "Manual" },
     { value: "api", label: "API" },
     { value: "cold_outreach", label: "Cold Outreach" },
+];
+
+type OutreachChannelValue = "email" | "whatsapp" | "voice";
+
+const OUTREACH_CHANNEL_OPTIONS: {
+    value: OutreachChannelValue;
+    label: string;
+    icon: typeof Mail;
+    activeClass: string;
+}[] = [
+    {
+        value: "email",
+        label: "Email",
+        icon: Mail,
+        activeClass: "bg-blue-50 border-blue-300 text-blue-800 shadow-xs",
+    },
+    {
+        value: "whatsapp",
+        label: "WhatsApp",
+        icon: MessageSquare,
+        activeClass: "bg-emerald-50 border-emerald-300 text-emerald-800 shadow-xs",
+    },
+    {
+        value: "voice",
+        label: "Voice",
+        icon: PhoneCall,
+        activeClass: "bg-cyan-50 border-cyan-300 text-cyan-800 shadow-xs",
+    },
 ];
 
 const ACCEPTED_EXTENSIONS = [".csv", ".xlsx", ".xls"];
@@ -48,6 +76,7 @@ export default function UploadLeadsPage() {
     const [parseError, setParseError] = useState<string | null>(null);
     const [campaignId, setCampaignId] = useState<string>("");
     const [source, setSource] = useState<string>("country_upload");
+    const [selectedChannels, setSelectedChannels] = useState<OutreachChannelValue[]>(["email", "whatsapp", "voice"]);
     const [isDragging, setIsDragging] = useState(false);
 
     const [uploadState, setUploadState] = useState<UploadState>("idle");
@@ -147,10 +176,16 @@ export default function UploadLeadsPage() {
         if (fileInputRef.current) fileInputRef.current.value = "";
     };
 
-    const canUpload = !!file && !!campaignId && !parseError && uploadState !== "uploading";
+    const toggleChannel = (channel: OutreachChannelValue) => {
+        setSelectedChannels(prev =>
+            prev.includes(channel) ? prev.filter(c => c !== channel) : [...prev, channel]
+        );
+    };
+
+    const canUpload = !!file && !!campaignId && selectedChannels.length > 0 && !parseError && uploadState !== "uploading";
 
     const handleUpload = async () => {
-        if (!file || !campaignId) return;
+        if (!file || !campaignId || selectedChannels.length === 0) return;
 
         if (file.size > MAX_FILE_SIZE_BYTES) {
             setUploadState("error");
@@ -170,6 +205,7 @@ export default function UploadLeadsPage() {
             formData.append("source", source);
             formData.append("upload_id", uploadId);
             formData.append("campaign_id", String(campaign?.id ?? campaignId));
+            formData.append("outreach_channels", JSON.stringify(selectedChannels));
             if (campaign?.key) formData.append("campaign_key", campaign.key);
             formData.append("source_file", file.name);
 
@@ -201,7 +237,10 @@ export default function UploadLeadsPage() {
 
             if (!res.ok || json?.success === false) {
                 setUploadState("error");
-                setUploadErrors(Array.isArray(json?.errors) ? json.errors : [errorStr || "Upload failed. Please try again."]);
+                const errors = Array.isArray(json?.errors) && json.errors.length > 0
+                    ? json.errors
+                    : [errorStr || "Upload failed. Please try again."];
+                setUploadErrors(errors);
                 return;
             }
 
@@ -379,6 +418,48 @@ export default function UploadLeadsPage() {
                                     </Select>
                                 </div>
 
+                                <div>
+                                    <div className="flex items-center justify-between mb-2">
+                                        <Label className="text-xs font-bold uppercase text-slate-500">Outreach Channels</Label>
+                                        <span className="text-[11px] font-medium text-slate-400">
+                                            {selectedChannels.length}/3 selected
+                                        </span>
+                                    </div>
+                                    <div className="grid grid-cols-3 gap-2">
+                                        {OUTREACH_CHANNEL_OPTIONS.map(ch => {
+                                            const isSelected = selectedChannels.includes(ch.value);
+                                            const Icon = ch.icon;
+                                            return (
+                                                <button
+                                                    key={ch.value}
+                                                    type="button"
+                                                    aria-pressed={isSelected}
+                                                    onClick={() => toggleChannel(ch.value)}
+                                                    className={`flex items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2.5 text-xs font-semibold transition-all ${
+                                                        isSelected
+                                                            ? ch.activeClass
+                                                            : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-700"
+                                                    }`}
+                                                >
+                                                    <Icon className="h-3.5 w-3.5 shrink-0" />
+                                                    <span>{ch.label}</span>
+                                                    {isSelected && <Check className="h-3 w-3 shrink-0" />}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                    {selectedChannels.length === 0 ? (
+                                        <p className="text-[11px] text-rose-600 mt-1.5 flex items-center gap-1">
+                                            <AlertTriangle className="h-3 w-3 shrink-0" />
+                                            Select at least 1 outreach channel to upload.
+                                        </p>
+                                    ) : !selectedChannels.includes("email") ? (
+                                        <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200/80 rounded-lg px-2.5 py-1.5 mt-2">
+                                            Email verification &amp; Instantly sync will be skipped.
+                                        </p>
+                                    ) : null}
+                                </div>
+
                                 <Button
                                     className="w-full h-11 gap-2 bg-violet-600 hover:bg-violet-700 text-white rounded-xl"
                                     disabled={!canUpload}
@@ -396,6 +477,14 @@ export default function UploadLeadsPage() {
                                         <p className="font-bold flex items-center gap-1.5"><CheckCircle2 className="h-4 w-4 text-emerald-600" /> Upload accepted — processing</p>
                                         {uploadResult?.upload_id && <p className="font-mono text-[10px] text-emerald-700 break-all">Upload ID: {uploadResult.upload_id}</p>}
                                         {selectedCampaign && <p>Assigned to <span className="font-bold">{selectedCampaign.label}</span> ({selectedCampaign.key})</p>}
+                                        {Array.isArray(uploadResult?.outreach_channels) && uploadResult.outreach_channels.length > 0 && (
+                                            <p>
+                                                Channels:{" "}
+                                                <span className="font-semibold capitalize">
+                                                    {uploadResult.outreach_channels.join(", ")}
+                                                </span>
+                                            </p>
+                                        )}
                                         <Button
                                             type="button"
                                             variant="outline"

@@ -333,25 +333,36 @@ async function fetchSarvamCallsWithAttribution(filters: Pick<CampaignVoiceFilter
     });
 
     const leadByPhone = new Map<string, any>();
-    const [leadLookupResult, aliasMap] = await Promise.all([
-        phoneDigitsSet.size > 0
-            ? supabaseAdmin
-                .from('outreach_leads')
-                .select('id, full_name, first_name, last_name, mobile_number, mobile_number_2, company_phone, company_name, campaign_id, campaign_key, assigned_lead, call_1_sentiment, call_2_sentiment, call_3_sentiment, call_1_note, call_2_note, call_3_note')
-                .or(
-                    Array.from(phoneDigitsSet)
-                        .map(d => [`mobile_number.ilike.%${d}`, `mobile_number_2.ilike.%${d}`, `company_phone.ilike.%${d}`].join(','))
-                        .join(',')
-                )
-                .limit(5000)
-            : Promise.resolve({ data: [], error: null }),
+    const phoneDigitsList = Array.from(phoneDigitsSet);
+    const PHONE_CHUNK_SIZE = 40;
+    const phoneChunks: string[][] = [];
+    for (let i = 0; i < phoneDigitsList.length; i += PHONE_CHUNK_SIZE) {
+        phoneChunks.push(phoneDigitsList.slice(i, i + PHONE_CHUNK_SIZE));
+    }
+
+    const [chunkResults, aliasMap] = await Promise.all([
+        Promise.all(
+            phoneChunks.map(chunk =>
+                supabaseAdmin
+                    .from('outreach_leads')
+                    .select('id, full_name, first_name, last_name, mobile_number, mobile_number_2, company_phone, company_name, campaign_id, campaign_key, assigned_lead, call_1_sentiment, call_2_sentiment, call_3_sentiment, call_1_note, call_2_note, call_3_note')
+                    .or(
+                        chunk
+                            .map(d => [`mobile_number.ilike.%${d}`, `mobile_number_2.ilike.%${d}`, `company_phone.ilike.%${d}`].join(','))
+                            .join(',')
+                    )
+                    .limit(1000)
+            )
+        ),
         getCampaignAliasMap(),
     ]);
 
-    if (leadLookupResult.error) {
-        console.error('[campaign-voice] outreach_leads attribution lookup error:', leadLookupResult.error);
-    } else {
-        (leadLookupResult.data || []).forEach((l: any) => {
+    for (const res of chunkResults) {
+        if (res.error) {
+            console.error('[campaign-voice] outreach_leads attribution lookup error:', res.error.message || JSON.stringify(res.error));
+            continue;
+        }
+        (res.data || []).forEach((l: any) => {
             [l.mobile_number, l.mobile_number_2, l.company_phone].forEach(p => {
                 const digits = last10Digits(p);
                 if (digits.length >= 7 && phoneDigitsSet.has(digits) && !leadByPhone.has(digits)) {
