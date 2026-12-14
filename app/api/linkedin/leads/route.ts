@@ -12,7 +12,7 @@ export async function GET(req: Request) {
         const leads = await getLinkedInLeads(refresh);
         return streamedJson(
             { data: leads, accounts: LINKEDIN_ACCOUNTS },
-            { 'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=180' }
+            { 'Cache-Control': 'private, max-age=60' }
         );
     } catch (error: any) {
         return NextResponse.json({ data: [], accounts: LINKEDIN_ACCOUNTS, error: error.message }, { status: 500 });

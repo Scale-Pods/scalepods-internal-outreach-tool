@@ -8,6 +8,18 @@ const secret = new TextEncoder().encode(JWT_SECRET);
 export async function proxy(request: NextRequest) {
     const { pathname } = request.nextUrl;
     
+    // LinkedIn data is lead contact details, so its APIs require a logged-in user.
+    if (pathname.startsWith('/api/linkedin')) {
+        const session = request.cookies.get('auth_token')?.value;
+        try {
+            if (!session) throw new Error('No session');
+            await jwtVerify(session, secret);
+            return NextResponse.next();
+        } catch {
+            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+        }
+    }
+
     // Skip static files, images, favicon, etc.
     if (
         pathname.startsWith('/_next') ||
@@ -68,5 +80,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-    matcher: ['/((?!api|_next/static|_next/image|favicon.ico).*)'],
+    matcher: ['/((?!api|_next/static|_next/image|favicon.ico).*)', '/api/linkedin/:path*'],
 };

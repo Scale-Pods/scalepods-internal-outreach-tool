@@ -1,23 +1,12 @@
-"use client";
-
-import { useState } from "react";
-import Link from "next/link";
 import Image from "next/image";
-import { Button } from "@/components/ui/button";
+import { AuthButton } from "@/components/auth/auth-button";
 import { ArrowRight, CheckCircle2, Mail, MessageCircle, Mic } from "lucide-react";
-import { AuthModal } from "@/components/auth/auth-modal";
 
 export default function LandingPage() {
-    const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
-
-    const openAuth = () => {
-        setIsAuthModalOpen(true);
-    };
-
     return (
         <div className="min-h-screen bg-black text-white font-sans selection:bg-emerald-500/30">
             {/* Header */}
-            <header className="fixed top-0 w-full z-50 border-border border-white/5 bg-black/50 backdrop-blur-xl">
+            <header className="fixed top-0 w-full z-50 border-border border-white/5 bg-black/90">
                 <div className="container mx-auto px-4 sm:px-6 h-16 sm:h-20 flex items-center justify-between">
                     <div className="flex items-center gap-4">
                         <div className="relative w-24 h-24 sm:w-32 sm:h-32 md:w-40 md:h-40 flex-shrink-0">
@@ -34,19 +23,17 @@ export default function LandingPage() {
                     </div>
 
                     <div className="flex items-center gap-2 sm:gap-4">
-                        <Button
+                        <AuthButton
                             variant="ghost"
                             className="text-zinc-400 hover:text-white hover:bg-white/10 font-bold text-xs sm:text-sm px-3 sm:px-4 rounded-full transition-colors"
-                            onClick={openAuth}
                         >
                             Sign In
-                        </Button>
-                        <Button
+                        </AuthButton>
+                        <AuthButton
                             className="bg-white text-black hover:bg-zinc-200 hover:text-black font-bold rounded-full px-4 sm:px-6 text-xs sm:text-sm transition-all"
-                            onClick={openAuth}
                         >
                             Get Started
-                        </Button>
+                        </AuthButton>
                     </div>
                 </div>
             </header>
@@ -76,7 +63,7 @@ export default function LandingPage() {
                             <div className="h-12 w-12 rounded-xl bg-blue-500/10 flex items-center justify-center mb-5 sm:mb-6 group-hover:scale-110 transition-transform">
                                 <Mail className="h-6 w-6 text-blue-400" />
                             </div>
-                            <h3 className="text-lg sm:text-xl font-bold text-white mb-3">Email Marketing</h3>
+                            <h2 className="text-lg sm:text-xl font-bold text-white mb-3">Email Marketing</h2>
                             <p className="text-zinc-400 leading-relaxed text-sm">
                                 Send bulk campaigns, track opens & clicks, and verify bounce rates tailored for high deliverability. Integrate with Gmail & Google Sheets to manage high-volume outreach effortlessly.
                             </p>
@@ -87,7 +74,7 @@ export default function LandingPage() {
                             <div className="h-12 w-12 rounded-xl bg-emerald-500/10 flex items-center justify-center mb-5 sm:mb-6 group-hover:scale-110 transition-transform">
                                 <MessageCircle className="h-6 w-6 text-emerald-400" />
                             </div>
-                            <h3 className="text-lg sm:text-xl font-bold text-white mb-3">WhatsApp CRM</h3>
+                            <h2 className="text-lg sm:text-xl font-bold text-white mb-3">WhatsApp CRM</h2>
                             <p className="text-zinc-400 leading-relaxed text-sm">
                                 Engage leads instantly with broadcast messages and organized chat lists. Track delivery status, manage customer details, and automate replies to keep conversations active 24/7.
                             </p>
@@ -98,7 +85,7 @@ export default function LandingPage() {
                             <div className="h-12 w-12 rounded-xl bg-orange-500/10 flex items-center justify-center mb-5 sm:mb-6 group-hover:scale-110 transition-transform">
                                 <Mic className="h-6 w-6 text-orange-400" />
                             </div>
-                            <h3 className="text-lg sm:text-xl font-bold text-white mb-3">AI Voice Agents</h3>
+                            <h2 className="text-lg sm:text-xl font-bold text-white mb-3">AI Voice Agents</h2>
                             <p className="text-zinc-400 leading-relaxed text-sm">
                                 Deploy human-like AI assistants for inbound support and outbound sales calls. Auto-schedule meetings, verify leads, and analyze call logs with detailed sentiment analytics.
                             </p>
@@ -106,22 +93,14 @@ export default function LandingPage() {
                     </div>
 
                     <div className="mt-10 sm:mt-16 text-center">
-                        <Button
+                        <AuthButton
                             className="h-12 px-6 sm:px-8 w-full sm:w-auto bg-white text-black hover:bg-zinc-200 hover:text-black font-bold rounded-full gap-2 text-sm sm:text-base shadow-[0_0_20px_-5px_rgba(255,255,255,0.3)] hover:shadow-[0_0_30px_-5px_rgba(255,255,255,0.4)] transition-all"
-                            onClick={openAuth}
                         >
                             Get Started Now <ArrowRight className="h-4 w-4" />
-                        </Button>
+                        </AuthButton>
                     </div>
                 </div>
             </main>
-
-            {/* Auth Modal */}
-            <AuthModal
-                isOpen={isAuthModalOpen}
-                onClose={() => setIsAuthModalOpen(false)}
-                defaultMode="login"
-            />
         </div>
     );
 }

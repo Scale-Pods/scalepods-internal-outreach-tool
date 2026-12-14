@@ -342,14 +342,42 @@ function triggerBackgroundFetch(sheetName: string) {
     });
 }
 
+// Every column the app reads. The tabs also carry long descriptions and keyword
+// lists that would otherwise make up most of the download.
+function usedColumns(): Set<string> {
+    return new Set([LEADS_COLUMNS, CONVERSATIONS_COLUMNS, QUOTA_COLUMNS].flatMap(c => Object.keys(c)));
+}
+
+/** 0 -> A, 25 -> Z, 26 -> AA */
+function columnLetter(index: number): string {
+    const prefix = index >= 26 ? columnLetter(Math.floor(index / 26) - 1) : '';
+    return prefix + String.fromCharCode(65 + (index % 26));
+}
+
+/** Downloads one tab, asking only for the used columns. Falls back to the whole tab. */
+async function fetchSheetCsv(sheetName: string): Promise<Response> {
+    const url = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&headers=1&sheet=${encodeURIComponent(sheetName)}`;
+
+    const headerRes = await fetch(`${url}&tq=${encodeURIComponent('select * limit 0')}`, { cache: 'no-store' });
+    const header = headerRes.ok ? parseCsv(await headerRes.text())[0] ?? [] : [];
+    const wanted = usedColumns();
+    const letters = header.flatMap((name, i) => wanted.has(name.trim()) ? [columnLetter(i)] : []);
+
+    if (letters.length > 0) {
+        const res = await fetch(`${url}&tq=${encodeURIComponent(`select ${letters.join(',')}`)}`, { cache: 'no-store' });
+        // A rejected query comes back as 200 with a non-CSV body.
+        if (res.ok && res.headers.get('content-type')?.includes('text/csv')) return res;
+    }
+    return fetch(url, { cache: 'no-store' });
+}
+
 async function executeSheetFetch(sheetName: string): Promise<string[][]> {
     const existing = serverCache.sheetInFlight.get(sheetName);
     if (existing) return existing;
 
     const promise = (async () => {
-        const url = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(sheetName)}`;
         try {
-            const res = await fetch(url, { cache: 'no-store' });
+            const res = await fetchSheetCsv(sheetName);
             if (!res.ok) {
                 const cached = serverCache.sheetCache.get(sheetName);
                 console.warn(`[LinkedIn Sheets] Failed to fetch "${sheetName}" sheet (${res.status}).${cached ? ' Serving last known rows.' : ' Returning empty rows.'}`);

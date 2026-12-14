@@ -19,7 +19,7 @@ export async function GET(req: Request) {
         const threads = buildConversationThreads(messages, leads, refresh);
         return streamedJson(
             { threads, messages, leads, accounts: LINKEDIN_ACCOUNTS },
-            { 'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=180' }
+            { 'Cache-Control': 'private, max-age=60' }
         );
     } catch (error: any) {
         return NextResponse.json({ threads: [], messages: [], leads: [], accounts: LINKEDIN_ACCOUNTS, error: error.message }, { status: 500 });

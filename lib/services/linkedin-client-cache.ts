@@ -58,6 +58,11 @@ export async function fetchLinkedInClient<T>(url: string, force = false): Promis
     const promise = (async () => {
         try {
             const res = await fetch(fetchUrl);
+            if (res.status === 401) {
+                // Session expired: send the user to sign in again.
+                clientCache.clear();
+                window.location.assign('/');
+            }
             if (!res.ok) {
                 const errJson = await res.json().catch(() => ({}));
                 throw new Error(errJson.error || `HTTP ${res.status}`);
