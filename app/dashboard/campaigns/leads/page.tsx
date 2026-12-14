@@ -112,7 +112,7 @@ function LeadsPageInner() {
         if (fromIso) params.set('from', fromIso);
         if (toIso) params.set('to', toIso);
         fetch(`/api/campaigns/dashboard?${params.toString()}`).then(r => r.json()).then(json => {
-            setCampaignOptions((json.campaigns || []).map((c: any) => ({
+            setCampaignOptions((json.campaigns || []).filter((c: any) => String(c.campaignId) !== 'unknown').map((c: any) => ({
                 id: String(c.campaignId),
                 name: c.campaignId !== null && c.campaignId !== undefined
                     ? `ScalePods Internal Outreach ${c.campaignId}`

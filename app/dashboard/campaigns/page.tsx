@@ -128,7 +128,9 @@ async function DashboardData({ from, to }: { from: string; to: string }) {
                         <CampaignCard
                             key={c.campaignId}
                             campaign={c}
-                            href={withRange(`/dashboard/campaigns/leads?campaignId=${encodeURIComponent(String(c.campaignId))}`)}
+                            href={withRange(String(c.campaignId) === "unknown"
+                                ? "/dashboard/campaigns/leads"
+                                : `/dashboard/campaigns/leads?campaignId=${encodeURIComponent(String(c.campaignId))}`)}
                         />
                     ))}
                     {campaigns.length === 0 && (
@@ -178,17 +180,21 @@ function MetricCard({ title, value, icon, iconBg, href }: {
 }
 
 function CampaignCard({ campaign, href }: { campaign: CampaignSummary; href: string }) {
-    const replyRate = campaign.emailSent > 0 ? ((campaign.emailReplied / campaign.emailSent) * 100).toFixed(1) : "0.0";
-    const displayName =
-        campaign.campaignId !== null && campaign.campaignId !== undefined && String(campaign.campaignId).trim() !== ""
-            ? `ScalePods Internal Outreach ${campaign.campaignId}`
-            : campaign.campaignName;
+    const isUnassigned = String(campaign.campaignId) === "unknown";
+    const displayName = isUnassigned ? "Unassigned leads" : `ScalePods Internal Outreach ${campaign.campaignId}`;
     const primaryHeading = (campaign.campaignAlias && campaign.campaignAlias.trim()) || displayName;
+
+    const whatsappSent = campaign.whatsappSent ?? 0;
+    const whatsappReplies = campaign.whatsappReplies ?? 0;
+    const whatsappFailed = campaign.whatsappFailed ?? 0;
+    const voiceCalls = campaign.voiceCalls ?? 0;
+    const sent = campaign.emailSent + whatsappSent;
+    const replied = campaign.replied ?? campaign.emailReplied;
 
     return (
         <Link href={href} className="block">
-            <Card className={cn("border shadow-sm cursor-pointer hover:shadow-md transition-all overflow-hidden", campaignColorClasses(campaign.color))}>
-                <CardContent className="p-5 bg-white">
+            <Card className={cn("h-full border shadow-sm cursor-pointer hover:shadow-md transition-all overflow-hidden", campaignColorClasses(campaign.color))}>
+                <CardContent className="h-full p-5 bg-white">
                     <div className="flex items-start justify-between gap-2 mb-4">
                         <div className="min-w-0 flex-1">
                             <div className="flex items-start justify-between gap-2 mb-1.5">
@@ -196,38 +202,68 @@ function CampaignCard({ campaign, href }: { campaign: CampaignSummary; href: str
                                     campaignId={campaign.campaignId}
                                     campaignName={displayName}
                                     alias={campaign.campaignAlias}
-                                    showUnassigned
+                                    showUnassigned={!isUnassigned}
                                     badgeClassName="mb-0.5"
                                 />
-                                <InstantlyStatusBadge status={campaign.instantlyStatus} className="shrink-0" />
+                                <span
+                                    className="shrink-0"
+                                    title={campaign.statusSource === "whatsapp" ? "WhatsApp campaign status" : "Email campaign status"}
+                                >
+                                    <InstantlyStatusBadge status={campaign.status} />
+                                </span>
                             </div>
                             <p className="text-xl font-bold text-slate-900 truncate">{primaryHeading}</p>
                         </div>
                     </div>
 
                     <div className="grid grid-cols-3 gap-2 mb-4">
-                        <div className="text-center">
-                            <p className="text-lg font-bold text-slate-900">{campaign.totalLeads.toLocaleString()}</p>
-                            <p className="text-[10px] font-bold text-slate-400 uppercase">Leads</p>
-                        </div>
-                        <div className="text-center">
-                            <p className="text-lg font-bold text-slate-900">{campaign.emailSent.toLocaleString()}</p>
-                            <p className="text-[10px] font-bold text-slate-400 uppercase">Sent</p>
-                        </div>
-                        <div className="text-center">
-                            <p className="text-lg font-bold text-slate-900">{replyRate}%</p>
-                            <p className="text-[10px] font-bold text-slate-400 uppercase">Reply Rate</p>
-                        </div>
+                        <CardStat label="Leads" value={campaign.totalLeads} />
+                        <CardStat label="Sent" value={sent} />
+                        <CardStat label="Replied" value={replied} />
                     </div>
+
+                    <dl className="space-y-1 mb-4 text-[11px] text-slate-600">
+                        {(campaign.emailSent > 0 || campaign.emailReplied > 0) && (
+                            <ChannelLine label="Email" value={`${campaign.emailSent.toLocaleString()} sent · ${campaign.emailReplied.toLocaleString()} replied`} />
+                        )}
+                        {campaign.emailAllTime && (
+                            <ChannelLine label="Email, all time" value={`${campaign.emailAllTime.sent.toLocaleString()} sent · ${campaign.emailAllTime.replies.toLocaleString()} replies`} />
+                        )}
+                        {(whatsappSent > 0 || whatsappReplies > 0) && (
+                            <ChannelLine label="WhatsApp" value={`${whatsappSent.toLocaleString()} sent · ${whatsappReplies.toLocaleString()} replies`} />
+                        )}
+                        {voiceCalls > 0 && (
+                            <ChannelLine label="Voice" value={`${voiceCalls.toLocaleString()} calls · ${(campaign.voiceAnswered ?? 0).toLocaleString()} answered`} />
+                        )}
+                    </dl>
 
                     <div className="flex items-center gap-2 flex-wrap text-[10px] font-bold">
                         <span className="px-2 py-1 rounded-full bg-emerald-50 text-emerald-700">{campaign.contacted} Contacted</span>
                         <span className="px-2 py-1 rounded-full bg-slate-100 text-slate-600">{campaign.newLeads} New</span>
+                        {whatsappFailed > 0 && <span className="px-2 py-1 rounded-full bg-rose-50 text-rose-700">{whatsappFailed} WhatsApp Failed</span>}
                         {campaign.unsubscribed > 0 && <span className="px-2 py-1 rounded-full bg-rose-50 text-rose-700">{campaign.unsubscribed} Unsub</span>}
                         {campaign.bounced > 0 && <span className="px-2 py-1 rounded-full bg-amber-50 text-amber-700">{campaign.bounced} Bounced</span>}
                     </div>
                 </CardContent>
             </Card>
         </Link>
+    );
+}
+
+function CardStat({ label, value }: { label: string; value: number }) {
+    return (
+        <div className="text-center">
+            <p className="text-lg font-bold text-slate-900">{value.toLocaleString()}</p>
+            <p className="text-[10px] font-bold text-slate-500 uppercase">{label}</p>
+        </div>
+    );
+}
+
+function ChannelLine({ label, value }: { label: string; value: string }) {
+    return (
+        <div className="flex justify-between gap-2">
+            <dt className="font-semibold text-slate-500">{label}</dt>
+            <dd className="text-right">{value}</dd>
+        </div>
     );
 }

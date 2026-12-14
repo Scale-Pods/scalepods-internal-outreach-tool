@@ -1,6 +1,7 @@
 import { supabaseAdmin } from '@/lib/supabase';
 import { getCampaignWaOverview } from '@/lib/services/campaign-whatsapp';
 import { getCampaignVoiceOverview } from '@/lib/services/campaign-voice';
+import { getCampaignActivity } from '@/lib/services/campaign-activity';
 
 // ── shared constants ──────────────────────────────────────────────────────────
 
@@ -41,6 +42,9 @@ export interface InstantlyCampaignStatusEntry {
     campaignId: string;
     campaignName: string;
     campaignStatus: string | null;
+    /** All-time totals reported by Instantly (not date-scoped). */
+    emailsSent: number;
+    replies: number;
 }
 
 // ── row shapes ────────────────────────────────────────────────────────────────
@@ -858,6 +862,18 @@ export interface CampaignSummary {
     voiceActive: number;
     contacted: number;
     newLeads: number;
+
+    // Filled in for date-scoped summaries only.
+    /** '1' active, '2' paused, etc. Email or WhatsApp, per statusSource. */
+    status?: string | null;
+    statusSource?: 'email' | 'whatsapp';
+    emailAllTime?: { sent: number; replies: number } | null;
+    replied?: number;
+    whatsappSent?: number;
+    whatsappReplies?: number;
+    whatsappFailed?: number;
+    voiceCalls?: number;
+    voiceAnswered?: number;
 }
 
 function formatDurationSeconds(totalSeconds: number): string {
@@ -882,8 +898,15 @@ export async function getCampaignsDashboardStats(filters: CampaignsDashboardFilt
     let contacted = 0;
     let newLeads = 0;
 
+    let waOverview;
+    let voiceOverview;
+
     if (!hasDateFilter) {
-        const { data, error } = await supabaseAdmin.rpc('get_campaigns_dashboard_stats');
+        const [{ data, error }, wa, voice] = await Promise.all([
+            supabaseAdmin.rpc('get_campaigns_dashboard_stats'),
+            getCampaignWaOverview(filters),
+            getCampaignVoiceOverview(filters),
+        ]);
         if (error) throw new Error(error.message);
         const row = data?.[0];
         totalLeads = row?.total_leads ?? 0;
@@ -896,78 +919,25 @@ export async function getCampaignsDashboardStats(filters: CampaignsDashboardFilt
         voiceActive = row?.voice_active ?? 0;
         contacted = row?.contacted ?? 0;
         newLeads = row?.new_leads ?? 0;
+        waOverview = wa;
+        voiceOverview = voice;
     } else {
-        const fromIso = filters.from || '1970-01-01T00:00:00.000Z';
-        const toIso = filters.to || '2099-12-31T23:59:59.999Z';
-
-        // Single RPC — one sequential/index-assisted scan with FILTER
-        // aggregates — instead of 9 separate round trips. Falls back to the
-        // old per-count queries only if the RPC hasn't been created yet.
-        const { data: rpcData, error: rpcError } = await supabaseAdmin.rpc('get_campaigns_dashboard_stats_filtered', {
-            p_from: fromIso,
-            p_to: toIso,
-        });
-
-        if (!rpcError && rpcData) {
-            const row = rpcData[0];
-            totalLeads = row?.total_leads ?? 0;
-            totalCampaigns = row?.total_campaigns ?? 0;
-            emailSent = row?.email_sent ?? 0;
-            emailReplied = row?.email_replied ?? 0;
-            unsubscribed = row?.unsubscribed ?? 0;
-            bounced = row?.bounced ?? 0;
-            whatsappActive = row?.whatsapp_active ?? 0;
-            voiceActive = row?.voice_active ?? 0;
-            contacted = row?.contacted ?? 0;
-            newLeads = row?.new_leads ?? 0;
-        } else {
-            const inRangeOr = `and(created_at.gte.${fromIso},created_at.lte.${toIso}),and(last_contacted_at.gte.${fromIso},last_contacted_at.lte.${toIso}),and(last_replied_at.gte.${fromIso},last_replied_at.lte.${toIso})`;
-
-            const [
-                totalRes,
-                newRes,
-                contactedRes,
-                emailSentRes,
-                emailRepliedRes,
-                unsubsRes,
-                bouncedRes,
-                whatsappActiveRes,
-                voiceActiveRes,
-                activeCampaignsRes,
-            ] = await Promise.all([
-                supabaseAdmin.from('outreach_leads').select('id', { count: 'exact', head: true }).or(inRangeOr),
-                supabaseAdmin.from('outreach_leads').select('id', { count: 'exact', head: true }).gte('created_at', fromIso).lte('created_at', toIso),
-                supabaseAdmin.from('outreach_leads').select('id', { count: 'exact', head: true }).gte('last_contacted_at', fromIso).lte('last_contacted_at', toIso),
-                supabaseAdmin.from('outreach_leads').select('id', { count: 'exact', head: true }).contains('outreach_channels', JSON.stringify(['email'])).gte('last_contacted_at', fromIso).lte('last_contacted_at', toIso),
-                supabaseAdmin.from('outreach_leads').select('id', { count: 'exact', head: true }).contains('outreach_channels', JSON.stringify(['email'])).gte('last_replied_at', fromIso).lte('last_replied_at', toIso),
-                supabaseAdmin.from('outreach_leads').select('id', { count: 'exact', head: true }).eq('unsubscribed', true).gte('last_contacted_at', fromIso).lte('last_contacted_at', toIso),
-                supabaseAdmin.from('outreach_leads').select('id', { count: 'exact', head: true }).eq('bounced', true).gte('last_contacted_at', fromIso).lte('last_contacted_at', toIso),
-                supabaseAdmin.from('outreach_leads').select('id', { count: 'exact', head: true }).contains('outreach_channels', JSON.stringify(['whatsapp'])).gte('last_contacted_at', fromIso).lte('last_contacted_at', toIso),
-                supabaseAdmin.from('outreach_leads').select('id', { count: 'exact', head: true }).contains('outreach_channels', JSON.stringify(['voice'])).gte('last_contacted_at', fromIso).lte('last_contacted_at', toIso),
-                supabaseAdmin.rpc('get_active_campaigns_count'),
-            ]);
-
-            if (totalRes.error) throw new Error(totalRes.error.message);
-            if (emailSentRes.error) throw new Error(emailSentRes.error.message);
-
-            totalLeads = totalRes.count ?? 0;
-            newLeads = newRes.count ?? 0;
-            contacted = contactedRes.count ?? 0;
-            emailSent = emailSentRes.count ?? 0;
-            emailReplied = emailRepliedRes.count ?? 0;
-            unsubscribed = unsubsRes.count ?? 0;
-            bounced = bouncedRes.count ?? 0;
-            whatsappActive = whatsappActiveRes.count ?? 0;
-            voiceActive = voiceActiveRes.count ?? 0;
-            totalCampaigns = activeCampaignsRes.data ?? 0;
+        const activity = await getCampaignActivity(filters);
+        for (const c of activity.campaigns) {
+            totalLeads += c.totalLeads;
+            if (c.status === '1') totalCampaigns++;
+            emailSent += c.emailSent;
+            emailReplied += c.emailReplied;
+            unsubscribed += c.unsubscribed;
+            bounced += c.bounced;
+            whatsappActive += c.whatsappActive;
+            voiceActive += c.voiceActive;
+            contacted += c.contacted;
+            newLeads += c.newLeads;
         }
+        waOverview = activity.whatsapp;
+        voiceOverview = activity.voice;
     }
-
-    // 2. Query WhatsApp and Voice metrics with date filter
-    const [waOverview, voiceOverview] = await Promise.all([
-        getCampaignWaOverview(filters),
-        getCampaignVoiceOverview(filters),
-    ]);
 
     // WhatsApp
     const whatsappSent = waOverview.totalMessagesSent;
@@ -1113,7 +1083,7 @@ export async function getInstantlyCampaignStatusMap(): Promise<Record<string, In
     try {
         const { data, error } = await supabaseAdmin
             .from('instantly_campaign_analytics')
-            .select('campaign_id, campaign_name, campaign_status');
+            .select('campaign_id, campaign_name, campaign_status, emails_sent_count, reply_count_unique');
 
         if (error || !data) return {};
 
@@ -1131,6 +1101,8 @@ export async function getInstantlyCampaignStatusMap(): Promise<Record<string, In
                     row.campaign_status !== null && row.campaign_status !== undefined && String(row.campaign_status).trim() !== ''
                         ? String(row.campaign_status).trim()
                         : null,
+                emailsSent: Number(row.emails_sent_count) || 0,
+                replies: Number(row.reply_count_unique) || 0,
             };
         }
         return map;
@@ -1140,7 +1112,7 @@ export async function getInstantlyCampaignStatusMap(): Promise<Record<string, In
     }
 }
 
-function resolveInstantlyStatusFromMap(
+export function resolveInstantlyStatusFromMap(
     campaignId: number | string | null | undefined,
     campaignName: string | null | undefined,
     statusMap: Record<string, InstantlyCampaignStatusEntry>
@@ -1161,22 +1133,10 @@ function resolveInstantlyStatusFromMap(
 export async function getCampaignsSummary(filters: { from?: string; to?: string } = {}): Promise<CampaignSummary[]> {
     const hasDateFilter = !!(filters.from || filters.to);
 
-    const summaryPromise = (async () => {
-        if (hasDateFilter) {
-            const filtered = await supabaseAdmin.rpc('get_campaigns_summary_filtered', {
-                p_from: filters.from || '1970-01-01T00:00:00.000Z',
-                p_to: filters.to || '2099-12-31T23:59:59.999Z',
-            });
-            if (!filtered.error) return filtered;
-            // Migration add_campaigns_summary_filtered.sql not applied yet —
-            // fall back to the all-time aggregate rather than breaking the page.
-            console.warn('[campaigns] get_campaigns_summary_filtered unavailable, using all-time summary:', filtered.error.message);
-        }
-        return supabaseAdmin.rpc('get_campaigns_summary');
-    })();
+    if (hasDateFilter) return (await getCampaignActivity(filters)).campaigns;
 
     const [{ data, error }, aliasMap, instantlyStatusMap] = await Promise.all([
-        summaryPromise,
+        supabaseAdmin.rpc('get_campaigns_summary'),
         getCampaignAliasMap(),
         getInstantlyCampaignStatusMap(),
     ]);
