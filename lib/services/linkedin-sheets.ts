@@ -38,12 +38,6 @@ export const LINKEDIN_ACCOUNTS: LinkedInAccount[] = [
         color: 'blue',
     },
     {
-        accountId: 'skWloOywQJeCP9Ys3eXt9g',
-        accountIds: ['skWloOywQJeCP9Ys3eXt9g'],
-        name: 'Vishnu Girish',
-        color: 'violet',
-    },
-    {
         accountId: '9SwCve6hQDGCULIufHvCZQ',
         accountIds: ['9SwCve6hQDGCULIufHvCZQ'],
         name: 'Raunak Kumar',
