@@ -8,8 +8,8 @@ const secret = new TextEncoder().encode(JWT_SECRET);
 export async function proxy(request: NextRequest) {
     const { pathname } = request.nextUrl;
     
-    // LinkedIn data is lead contact details, so its APIs require a logged-in user.
-    if (pathname.startsWith('/api/linkedin')) {
+    // LinkedIn data and the voice call-log export are lead contact details, so they require a logged-in user.
+    if (pathname.startsWith('/api/linkedin') || pathname.startsWith('/api/campaigns/voice/calls/export')) {
         const session = request.cookies.get('auth_token')?.value;
         try {
             if (!session) throw new Error('No session');
@@ -80,5 +80,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-    matcher: ['/((?!api|_next/static|_next/image|favicon.ico).*)', '/api/linkedin/:path*'],
+    matcher: ['/((?!api|_next/static|_next/image|favicon.ico).*)', '/api/linkedin/:path*', '/api/campaigns/voice/calls/export'],
 };

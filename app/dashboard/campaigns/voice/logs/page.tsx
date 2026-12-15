@@ -20,6 +20,10 @@ import {
     Building,
     CheckCircle2,
     PhoneOff,
+    Download,
+    FileSpreadsheet,
+    FileText,
+    Loader2,
 } from "lucide-react";
 import { SPLoader } from "@/components/sp-loader";
 import { DateRangePicker } from "@/components/ui/date-range-picker";
@@ -32,7 +36,9 @@ import {
 import {
     Select,
     SelectContent,
+    SelectGroup,
     SelectItem,
+    SelectLabel,
     SelectTrigger,
     SelectValue,
 } from "@/components/ui/select";
@@ -49,6 +55,24 @@ const CALLS_PER_PAGE = 15;
 function last10PhoneDigits(phone?: string | null): string {
     return String(phone || "").replace(/\D/g, "").slice(-10);
 }
+
+// Status filter values: call-pickup states (handled in the service) + the outcome labels
+// our call-analysis workflow writes. Keep in sync with WORKFLOW_OUTCOMES in lib/services/campaign-voice.ts.
+const PICKUP_STATUS_VALUES = ['picked_up', 'voicemail', 'no_answer', 'busy', 'missed', 'not_picked_up'];
+const LEAD_OUTCOME_OPTIONS: { value: string; label: string }[] = [
+    { value: "callback requested", label: "Callback Requested" },
+    { value: "interested", label: "Interested" },
+    { value: "wants pricing", label: "Wants Pricing" },
+    { value: "information only", label: "Information Only" },
+    { value: "hesitant", label: "Hesitant" },
+    { value: "not interested", label: "Not Interested" },
+    { value: "do not call", label: "Do Not Call (DND)" },
+    { value: "wrong person", label: "Wrong Person" },
+    { value: "no response", label: "No Response" },
+    { value: "gatekeeper", label: "Gatekeeper" },
+    { value: "failed", label: "Failed" },
+];
+const KNOWN_STATUS_VALUES = ['all', 'convertible', ...PICKUP_STATUS_VALUES, ...LEAD_OUTCOME_OPTIONS.map(o => o.value)];
 
 function parseStatusParam(raw: string | null): string {
     if (!raw) return "all";
@@ -85,6 +109,8 @@ function CampaignVoiceCallLogsInner() {
 
     const [selectedCall, setSelectedCall] = useState<any>(null);
     const [modalOpen, setModalOpen] = useState(false);
+    const [exporting, setExporting] = useState<"xlsx" | "csv" | null>(null);
+    const [exportError, setExportError] = useState<string | null>(null);
 
     const fetchSeqRef = useRef(0);
     const abortControllerRef = useRef<AbortController | null>(null);
@@ -192,6 +218,49 @@ function CampaignVoiceCallLogsInner() {
             abortControllerRef.current?.abort();
         };
     }, [fetchCalls]);
+
+    // Exports ALL records matching the current filters/sort (not just the visible page).
+    const exportCalls = useCallback(async (format: "xlsx" | "csv") => {
+        setExporting(format);
+        setExportError(null);
+        try {
+            const params = new URLSearchParams();
+            params.set('format', format);
+            if (searchInput.trim()) params.set('search', searchInput.trim());
+            if (callSlotFilter !== 'all') params.set('callNumber', callSlotFilter);
+            if (sentimentFilter !== 'all') params.set('sentiment', sentimentFilter);
+            if (statusFilter !== 'all') params.set('status', statusFilter);
+            if (directionFilter !== 'all') params.set('direction', directionFilter);
+            if (sortBy && sortBy !== 'newest') params.set('sort', sortBy);
+            if (fromIso) params.set('from', fromIso);
+            if (toIso) params.set('to', toIso);
+            selectedCampaigns.forEach(c => params.append('campaignId', c));
+
+            const res = await fetch(`/api/campaigns/voice/calls/export?${params.toString()}`);
+            if (!res.ok) {
+                let message = `Export failed (${res.status})`;
+                try { message = (await res.json()).error || message; } catch { /* non-JSON error body */ }
+                if (res.status === 401) message = "Your session expired. Please log in again.";
+                throw new Error(message);
+            }
+            const blob = await res.blob();
+            const disposition = res.headers.get('Content-Disposition') || '';
+            const filename = /filename="([^"]+)"/.exec(disposition)?.[1] || `voice-call-logs.${format}`;
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            URL.revokeObjectURL(url);
+        } catch (err: any) {
+            console.error("Failed to export voice call logs:", err);
+            setExportError(err?.message || "Export failed");
+        } finally {
+            setExporting(null);
+        }
+    }, [searchInput, callSlotFilter, sentimentFilter, statusFilter, directionFilter, sortBy, fromIso, toIso, selectedCampaigns]);
 
     const handleDateUpdate = (range: any) => {
         if (range?.range?.from) {
@@ -341,6 +410,31 @@ function CampaignVoiceCallLogsInner() {
                     <Button variant="outline" size="sm" className="h-9 gap-1.5 text-xs" onClick={fetchCalls}>
                         <RefreshCw className="h-3.5 w-3.5" /> Refresh
                     </Button>
+
+                    {/* Filtered export: exports every record matching the filters below, with lead contact details */}
+                    <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                            <Button
+                                size="sm"
+                                disabled={loading || totalCount === 0 || exporting !== null}
+                                className="h-9 gap-1.5 text-xs font-bold bg-cyan-600 text-white hover:bg-cyan-700 shadow-sm disabled:opacity-50"
+                            >
+                                {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                                {exporting ? "Exporting..." : `Export (${totalCount.toLocaleString()})`}
+                            </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-60 bg-white p-1">
+                            <div className="px-2 py-1.5 text-[10px] text-slate-500 leading-snug">
+                                Exports the {totalCount.toLocaleString()} filtered call{totalCount === 1 ? "" : "s"} with each lead's contact details.
+                            </div>
+                            <DropdownMenuItem className="text-xs cursor-pointer gap-2" onClick={() => exportCalls("xlsx")}>
+                                <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" /> Export as XLS (.xlsx)
+                            </DropdownMenuItem>
+                            <DropdownMenuItem className="text-xs cursor-pointer gap-2" onClick={() => exportCalls("csv")}>
+                                <FileText className="h-3.5 w-3.5 text-slate-600" /> Export as CSV
+                            </DropdownMenuItem>
+                        </DropdownMenuContent>
+                    </DropdownMenu>
                 </div>
             </div>
 
@@ -518,6 +612,7 @@ function CampaignVoiceCallLogsInner() {
                                 <SelectItem value="positive">Positive</SelectItem>
                                 <SelectItem value="neutral">Neutral</SelectItem>
                                 <SelectItem value="negative">Negative</SelectItem>
+                                <SelectItem value="dnd">DND (do not call)</SelectItem>
                                 <SelectItem value="unknown">Unknown</SelectItem>
                             </SelectContent>
                         </Select>
@@ -534,13 +629,25 @@ function CampaignVoiceCallLogsInner() {
                             </SelectTrigger>
                             <SelectContent>
                                 <SelectItem value="all">All Statuses</SelectItem>
-                                <SelectItem value="picked_up">Picked Up (Live)</SelectItem>
-                                <SelectItem value="voicemail">Voicemail</SelectItem>
-                                <SelectItem value="no_answer">No Answer (Ring Timeout)</SelectItem>
-                                <SelectItem value="busy">Busy</SelectItem>
-                                <SelectItem value="missed">Missed / Unanswered</SelectItem>
-                                <SelectItem value="not_picked_up">Not Picked Up (incl. Voicemail)</SelectItem>
-                                {!['all', 'picked_up', 'voicemail', 'no_answer', 'busy', 'missed', 'not_picked_up'].includes(statusFilter) && (
+                                <SelectItem value="convertible" className="font-semibold text-cyan-700">
+                                    Convertible (Callback / Interested / Pricing / Info)
+                                </SelectItem>
+                                <SelectGroup>
+                                    <SelectLabel className="text-[10px] uppercase tracking-wider text-slate-400">Call outcome</SelectLabel>
+                                    <SelectItem value="picked_up">Picked Up (Live)</SelectItem>
+                                    <SelectItem value="voicemail">Voicemail</SelectItem>
+                                    <SelectItem value="no_answer">No Answer (Ring Timeout)</SelectItem>
+                                    <SelectItem value="busy">Busy</SelectItem>
+                                    <SelectItem value="missed">Missed / Unanswered</SelectItem>
+                                    <SelectItem value="not_picked_up">Not Picked Up (incl. Voicemail)</SelectItem>
+                                </SelectGroup>
+                                <SelectGroup>
+                                    <SelectLabel className="text-[10px] uppercase tracking-wider text-slate-400">Lead outcome</SelectLabel>
+                                    {LEAD_OUTCOME_OPTIONS.map(o => (
+                                        <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                                    ))}
+                                </SelectGroup>
+                                {!KNOWN_STATUS_VALUES.includes(statusFilter) && (
                                     <SelectItem value={statusFilter} className="capitalize">
                                         Outcome: {statusFilter}
                                     </SelectItem>
@@ -582,6 +689,15 @@ function CampaignVoiceCallLogsInner() {
                     </div>
                 </div>
             </div>
+
+            {exportError && (
+                <div role="alert" className="flex items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                    <span>Export failed: {exportError}</span>
+                    <button onClick={() => setExportError(null)} className="text-rose-500 hover:text-rose-700" aria-label="Dismiss">
+                        <X className="h-3.5 w-3.5" />
+                    </button>
+                </div>
+            )}
 
             {/* Calls Table */}
             <Card className="border-border shadow-sm bg-white overflow-hidden">

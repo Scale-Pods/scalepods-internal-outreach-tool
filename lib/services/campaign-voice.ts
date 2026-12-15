@@ -294,6 +294,35 @@ export function normalizeVoiceSentiment(sentimentRaw?: string | null, noteRaw?: 
     return { category: 'unknown', score: null, raw: null };
 }
 
+/** Status labels written by the call-analysis workflow (vapi_call_logs.status / outreach_leads.call_N_status). */
+export const WORKFLOW_OUTCOMES = new Set([
+    'callback requested',
+    'interested',
+    'wants pricing',
+    'information only',
+    'hesitant',
+    'not interested',
+    'wrong person',
+    'do not call',
+    'no response',
+    'gatekeeper',
+    'complaint',
+    'answered',
+    'failed',
+]);
+
+/** Outcomes that signal a lead worth following up (used by the "Convertible" export filter and hot-lead alerts). */
+export const CONVERTIBLE_OUTCOMES = new Set([
+    'callback requested',
+    'interested',
+    'wants pricing',
+    'information only',
+]);
+
+function normalizeOutcomeStatus(status?: string | null): string {
+    return String(status || '').toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
 function last10Digits(phone?: string | null): string {
     return String(phone || '').replace(/\D/g, '').slice(-10);
 }
@@ -641,19 +670,51 @@ export function filterCampaignVoiceCalls(calls: CampaignVoiceCall[], filters: Ca
         }
 
         if (filters.status && filters.status !== 'all') {
-            const s = filters.status.toLowerCase();
+            const s = filters.status.toLowerCase().trim();
             const unpickedKind = classifyUnpickedStatus(c.status);
-            if (s === 'picked_up' && !c.isPickedUp) return false;
-            else if (s === 'voicemail' && unpickedKind !== 'voicemail') return false;
-            else if (s === 'no_answer' && unpickedKind !== 'no_answer') return false;
-            else if (s === 'busy' && unpickedKind !== 'busy') return false;
-            else if (s === 'missed' && (c.isPickedUp || unpickedKind === 'voicemail')) return false;
-            else if (s === 'not_picked_up' && c.isPickedUp) return false;
-            else if (!['picked_up', 'voicemail', 'no_answer', 'busy', 'missed', 'not_picked_up'].includes(s) && !c.status.toLowerCase().includes(s)) return false;
+            const outcome = normalizeOutcomeStatus(c.status);
+            switch (s) {
+                case 'picked_up':
+                    if (!c.isPickedUp) return false;
+                    break;
+                case 'voicemail':
+                    if (unpickedKind !== 'voicemail') return false;
+                    break;
+                case 'no_answer':
+                    if (unpickedKind !== 'no_answer') return false;
+                    break;
+                case 'busy':
+                    if (unpickedKind !== 'busy') return false;
+                    break;
+                case 'missed':
+                    if (c.isPickedUp || unpickedKind === 'voicemail') return false;
+                    break;
+                case 'not_picked_up':
+                    if (c.isPickedUp) return false;
+                    break;
+                case 'convertible':
+                    if (!CONVERTIBLE_OUTCOMES.has(outcome)) return false;
+                    break;
+                default:
+                    // Workflow outcomes (Callback requested, Interested, Not interested...) must match
+                    // exactly, otherwise "interested" would also match "not interested".
+                    if (WORKFLOW_OUTCOMES.has(normalizeOutcomeStatus(s))) {
+                        if (outcome !== normalizeOutcomeStatus(s)) return false;
+                    } else if (!c.status.toLowerCase().includes(s)) {
+                        return false;
+                    }
+            }
         }
 
         if (filters.sentiment && filters.sentiment !== 'all') {
-            if (c.sentiment !== filters.sentiment.toLowerCase()) return false;
+            const sf = filters.sentiment.toLowerCase().trim();
+            if (sf === 'dnd') {
+                // "dnd" is stored as raw sentiment; the normalized category folds it into negative.
+                const isDnd = String(c.rawSentiment || '').toLowerCase() === 'dnd' || normalizeOutcomeStatus(c.status) === 'do not call';
+                if (!isDnd) return false;
+            } else if (c.sentiment !== sf) {
+                return false;
+            }
         }
 
         if (filters.direction && filters.direction !== 'all') {
@@ -872,13 +933,8 @@ export async function getCampaignVoiceOverview(filters: CampaignVoiceFilterParam
     return computeOverviewStats(filtered);
 }
 
-/** Fetches paginated campaign voice call logs (sarvam only) */
-export async function getCampaignVoiceCallLogs(filters: CampaignVoiceFilterParams = {}) {
-    const allCalls = await fetchSarvamCallsWithAttribution(filters);
-    const filtered = filterCampaignVoiceCalls(allCalls, filters);
-
-    const sortBy = filters.sort || 'newest';
-    const sorted = [...filtered].sort((a, b) => {
+function sortCampaignVoiceCalls(calls: CampaignVoiceCall[], sortBy: CampaignVoiceFilterParams['sort'] = 'newest'): CampaignVoiceCall[] {
+    return [...calls].sort((a, b) => {
         if (sortBy === 'oldest') {
             return parseSafeTimestamp(a.callDate) - parseSafeTimestamp(b.callDate);
         }
@@ -893,6 +949,48 @@ export async function getCampaignVoiceCallLogs(filters: CampaignVoiceFilterParam
         }
         return parseSafeTimestamp(b.callDate) - parseSafeTimestamp(a.callDate);
     });
+}
+
+export interface CampaignVoiceExportRow {
+    call: CampaignVoiceCall;
+    lead: Record<string, any> | null;
+}
+
+// Only the contact columns an export needs (never raw_data / custom_fields blobs).
+const EXPORT_LEAD_COLUMNS =
+    'id, full_name, first_name, last_name, designation, company_name, company_website, industry, email, personal_email, mobile_number, mobile_number_2, company_phone, linkedin_url, city, state, country, timezone, source_name, campaign_key, assigned_lead';
+
+/** Returns every call matching the filters (no pagination), each paired with its lead's
+ *  contact details. Lead details are fetched ONLY for the leads of the filtered calls,
+ *  never the whole outreach_leads table. */
+export async function getCampaignVoiceExportRows(filters: CampaignVoiceFilterParams = {}): Promise<CampaignVoiceExportRow[]> {
+    const allCalls = await fetchSarvamCallsWithAttribution(filters);
+    const filtered = sortCampaignVoiceCalls(filterCampaignVoiceCalls(allCalls, filters), filters.sort || 'newest');
+    if (filtered.length === 0) return [];
+
+    const leadIds = Array.from(new Set(filtered.map(c => c.leadId).filter((id): id is string => !!id)));
+    const leadById = new Map<string, Record<string, any>>();
+    const CHUNK = 100;
+    for (let i = 0; i < leadIds.length; i += CHUNK) {
+        const { data, error } = await supabaseAdmin
+            .from('outreach_leads')
+            .select(EXPORT_LEAD_COLUMNS)
+            .in('id', leadIds.slice(i, i + CHUNK));
+        if (error) {
+            console.error('[campaign-voice] export lead lookup error:', error.message || JSON.stringify(error));
+            throw new Error(error.message || 'Failed to fetch lead details for export');
+        }
+        (data || []).forEach((l: any) => leadById.set(l.id, l));
+    }
+
+    return filtered.map(call => ({ call, lead: call.leadId ? leadById.get(call.leadId) ?? null : null }));
+}
+
+/** Fetches paginated campaign voice call logs (sarvam only) */
+export async function getCampaignVoiceCallLogs(filters: CampaignVoiceFilterParams = {}) {
+    const allCalls = await fetchSarvamCallsWithAttribution(filters);
+    const filtered = filterCampaignVoiceCalls(allCalls, filters);
+    const sorted = sortCampaignVoiceCalls(filtered, filters.sort || 'newest');
 
     const page = filters.page ?? 1;
     const pageSize = filters.pageSize ?? 15;
