@@ -7,7 +7,10 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: NextRequest) {
     try {
         const { searchParams } = new URL(req.url);
-        const { from, to } = resolveCampaignRangeFromParams(searchParams);
+        // Without dates the range is the last 7 days; all-time views have to ask for it.
+        const { from, to } = searchParams.get('allTime') === 'true'
+            ? { from: undefined, to: undefined }
+            : resolveCampaignRangeFromParams(searchParams);
         // The master dashboard only needs the top-line stats, not the
         // per-campaign breakdown — skip that extra full-table aggregate RPC
         // for it to cut one more round trip off the hot path.

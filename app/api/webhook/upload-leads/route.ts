@@ -1,3 +1,4 @@
+import { clearSwrCache } from '@/lib/swr-cache';
 import { NextResponse } from "next/server";
 
 // Proxies a multipart/form-data lead upload (file + source + upload_id +
@@ -21,6 +22,7 @@ export async function POST(request: Request) {
             body: formData,
         });
 
+        clearSwrCache();
         const text = await response.text();
         let data: any = null;
         try { data = text ? JSON.parse(text) : null; } catch { data = { raw: text }; }

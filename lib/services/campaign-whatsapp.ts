@@ -1,4 +1,5 @@
 import { supabaseAdmin } from '@/lib/supabase';
+import { swrCache } from '@/lib/swr-cache';
 import { campaignColor, getCampaignAliasMap, resolveCampaignAliasFromMap, type CampaignColor } from '@/lib/services/campaigns';
 import {
     getWhatsAppFailureCategory,
@@ -642,7 +643,11 @@ const WA_LEAD_COLUMNS = `
  *  to Postgres whenever one is active (the normal case, since the campaigns module
  *  defaults to a 7-day range) instead of pulling every whatsapp-active lead ever
  *  recorded on every request. */
-async function fetchWaLeadsNormalized(filters: Pick<CampaignWaFilterParams, 'from' | 'to'>): Promise<CampaignWaLead[]> {
+function fetchWaLeadsNormalized(filters: Pick<CampaignWaFilterParams, 'from' | 'to'>): Promise<CampaignWaLead[]> {
+    return swrCache(`wa-leads:${filters.from}|${filters.to}`, () => loadWaLeadsNormalized(filters));
+}
+
+async function loadWaLeadsNormalized(filters: Pick<CampaignWaFilterParams, 'from' | 'to'>): Promise<CampaignWaLead[]> {
     const buildQuery = () => {
     let query = supabaseAdmin
         .from('outreach_leads')

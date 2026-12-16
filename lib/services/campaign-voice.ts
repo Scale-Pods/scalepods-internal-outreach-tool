@@ -1,4 +1,5 @@
 import { supabaseAdmin } from '@/lib/supabase';
+import { swrCache } from '@/lib/swr-cache';
 import { campaignColor, getCampaignAliasMap, resolveCampaignAliasFromMap, CampaignColor } from '@/lib/services/campaigns';
 import { formatCampaignName, resolveCampaignInfo, parseSafeTimestamp } from '@/lib/services/campaign-whatsapp';
 
@@ -330,7 +331,11 @@ function last10Digits(phone?: string | null): string {
 /** Fetches sarvam call rows from vapi_call_logs with date filtering pushed to Postgres,
  *  then resolves campaign/lead attribution via a small targeted outreach_leads lookup
  *  scoped only to the phone numbers present in that result set. */
-async function fetchSarvamCallsWithAttribution(filters: Pick<CampaignVoiceFilterParams, 'from' | 'to'>): Promise<CampaignVoiceCall[]> {
+function fetchSarvamCallsWithAttribution(filters: Pick<CampaignVoiceFilterParams, 'from' | 'to'>): Promise<CampaignVoiceCall[]> {
+    return swrCache(`voice-calls:${filters.from}|${filters.to}`, () => loadSarvamCallsWithAttribution(filters));
+}
+
+async function loadSarvamCallsWithAttribution(filters: Pick<CampaignVoiceFilterParams, 'from' | 'to'>): Promise<CampaignVoiceCall[]> {
     // Supabase caps a response at 1000 rows, so page through the results.
     const rows: any[] = [];
     for (let offset = 0; offset < 20000; offset += 1000) {
@@ -383,7 +388,12 @@ async function fetchSarvamCallsWithAttribution(filters: Pick<CampaignVoiceFilter
     });
 
     const leadByPhone = new Map<string, any>();
-    const phoneDigitsList = Array.from(phoneDigitsSet);
+    calledLeads.forEach(l => {
+        const digits = last10Digits(l.mobile_number);
+        if (phoneDigitsSet.has(digits) && !leadByPhone.has(digits)) leadByPhone.set(digits, l);
+    });
+    // Phone search is slow, so only run it for numbers the called leads don't cover.
+    const phoneDigitsList = Array.from(phoneDigitsSet).filter(d => !leadByPhone.has(d));
     const PHONE_CHUNK_SIZE = 40;
     const phoneChunks: string[][] = [];
     for (let i = 0; i < phoneDigitsList.length; i += PHONE_CHUNK_SIZE) {

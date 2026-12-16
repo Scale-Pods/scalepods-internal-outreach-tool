@@ -1,4 +1,5 @@
 import { supabaseAdmin } from '@/lib/supabase';
+import { swrCache } from '@/lib/swr-cache';
 import {
     campaignColor,
     getCampaignAliasMap,
@@ -40,20 +41,29 @@ const ACTIVITY_COLUMNS = `
     email_status_6, email_status_7, email_status_8, email_status_9, email_status_10
 `;
 
-/** Every lead that could have had activity since `fromIso`. */
+/** Every lead that could have had activity since `fromIso`.
+ *  Run as two queries: one combined OR hit Postgres' statement timeout. */
 async function fetchCandidateLeads(fromIso: string, toIso: string): Promise<any[]> {
-    const rows: any[] = [];
-    for (let offset = 0; ; offset += PAGE) {
-        const { data, error } = await supabaseAdmin
-            .from('outreach_leads')
-            .select(ACTIVITY_COLUMNS)
-            .or(`and(created_at.gte.${fromIso},created_at.lte.${toIso}),last_contacted_at.gte.${fromIso},email_status_1.not.is.null,email_status_2.not.is.null,email_reply.not.is.null`)
-            .order('id', { ascending: true })
-            .range(offset, offset + PAGE - 1);
-        if (error) throw new Error(error.message);
-        rows.push(...(data || []));
-        if (!data || data.length < PAGE) return rows;
-    }
+    const fetchWhere = async (condition: string) => {
+        const rows: any[] = [];
+        for (let offset = 0; ; offset += PAGE) {
+            const { data, error } = await supabaseAdmin
+                .from('outreach_leads')
+                .select(ACTIVITY_COLUMNS)
+                .or(condition)
+                .order('id', { ascending: true })
+                .range(offset, offset + PAGE - 1);
+            if (error) throw new Error(error.message);
+            rows.push(...(data || []));
+            if (!data || data.length < PAGE) return rows;
+        }
+    };
+
+    const [recent, emailed] = await Promise.all([
+        fetchWhere(`and(created_at.gte.${fromIso},created_at.lte.${toIso}),last_contacted_at.gte.${fromIso}`),
+        fetchWhere('email_status_1.not.is.null,email_status_2.not.is.null,email_reply.not.is.null'),
+    ]);
+    return Array.from(new Map([...recent, ...emailed].map(r => [r.id, r])).values());
 }
 
 /** Status code per campaign for WhatsApp campaigns: '1' active, '2' paused. */
@@ -223,18 +233,9 @@ async function computeActivity(fromIso: string, toIso: string): Promise<Campaign
     return { campaigns, whatsapp, voice };
 }
 
-// The dashboard asks for the totals and the per-campaign list at the same time;
-// share one computation between them.
-const inFlight = new Map<string, Promise<CampaignActivity>>();
-
+// Cached, and shared between the totals and per-campaign calls the dashboard makes together.
 export function getCampaignActivity(filters: { from?: string; to?: string }): Promise<CampaignActivity> {
     const fromIso = filters.from || '1970-01-01T00:00:00.000Z';
     const toIso = filters.to || '2099-12-31T23:59:59.999Z';
-    const key = `${fromIso}|${toIso}`;
-    let pending = inFlight.get(key);
-    if (!pending) {
-        pending = computeActivity(fromIso, toIso).finally(() => inFlight.delete(key));
-        inFlight.set(key, pending);
-    }
-    return pending;
+    return swrCache(`activity:${fromIso}|${toIso}`, () => computeActivity(fromIso, toIso));
 }

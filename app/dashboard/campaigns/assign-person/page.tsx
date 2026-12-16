@@ -40,7 +40,7 @@ export default function AssignPersonPage() {
         setLoading(true);
         try {
             const [dashRes, aliasRes] = await Promise.all([
-                fetch("/api/campaigns/dashboard"),
+                fetch("/api/campaigns/dashboard?allTime=true"),
                 fetch("/api/campaigns/aliases"),
             ]);
             const dashJson = await dashRes.json().catch(() => ({}));

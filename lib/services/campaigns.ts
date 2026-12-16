@@ -1,4 +1,5 @@
 import { supabaseAdmin } from '@/lib/supabase';
+import { swrCache } from '@/lib/swr-cache';
 import { getCampaignWaOverview } from '@/lib/services/campaign-whatsapp';
 import { getCampaignVoiceOverview } from '@/lib/services/campaign-voice';
 import { getCampaignActivity } from '@/lib/services/campaign-activity';
@@ -413,11 +414,13 @@ function extractEmailActivityTimestamps(row: any) {
     return { stepSentDates, replyDates, latestEmailActivityMs };
 }
 
-async function fetchEmailActiveRows(filters: {
-    campaignIds?: string[];
-    search?: string;
-    selectColumns: string;
-}): Promise<any[]> {
+type EmailRowFilters = { campaignIds?: string[]; search?: string; selectColumns: string };
+
+function fetchEmailActiveRows(filters: EmailRowFilters): Promise<any[]> {
+    return swrCache(`email-rows:${JSON.stringify(filters)}`, () => loadEmailActiveRows(filters));
+}
+
+async function loadEmailActiveRows(filters: EmailRowFilters): Promise<any[]> {
     const BATCH = 1000;
     const allRows: any[] = [];
     const emailChannelFilter = JSON.stringify(['email']);
@@ -986,7 +989,17 @@ export async function getCampaignsDashboardStats(filters: CampaignsDashboardFilt
 }
 
 /** Resolves the most frequent non-null assigned_lead alias per campaign_id (1..10) */
-export async function getCampaignAliasMap(): Promise<Record<string, string>> {
+export function getCampaignAliasMap(): Promise<Record<string, string>> {
+    return swrCache('alias-map', loadCampaignAliasMap);
+}
+
+async function loadCampaignAliasMap(): Promise<Record<string, string>> {
+    // Single query once add_campaigns_speed_indexes_and_alias_rpc.sql is applied.
+    const rpc = await supabaseAdmin.rpc('get_campaign_alias_map');
+    if (!rpc.error && rpc.data) {
+        return Object.fromEntries(rpc.data.map((r: any) => [String(r.campaign_id), r.alias]));
+    }
+
     const campaignIds = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
     const results = await Promise.all(
         campaignIds.map(async (cid) => {
@@ -1085,7 +1098,11 @@ export async function getCampaignAliasesWithSummary(): Promise<{
 }
 
 /** Fetches Instantly campaign statuses from public.instantly_campaign_analytics keyed by normalized campaign_name. */
-export async function getInstantlyCampaignStatusMap(): Promise<Record<string, InstantlyCampaignStatusEntry>> {
+export function getInstantlyCampaignStatusMap(): Promise<Record<string, InstantlyCampaignStatusEntry>> {
+    return swrCache('instantly-status', loadInstantlyCampaignStatusMap);
+}
+
+async function loadInstantlyCampaignStatusMap(): Promise<Record<string, InstantlyCampaignStatusEntry>> {
     try {
         const { data, error } = await supabaseAdmin
             .from('instantly_campaign_analytics')
@@ -1288,7 +1305,7 @@ export async function getChannelCampaignOptions(channel: OutreachChannel): Promi
     instantlyCampaignId?: string | null;
 }[]> {
     const [{ data, error }, aliasMap, instantlyStatusMap] = await Promise.all([
-        supabaseAdmin.rpc('get_campaigns_channel_campaign_options', { p_channel: channel }),
+        swrCache(`channel-options:${channel}`, async () => await supabaseAdmin.rpc('get_campaigns_channel_campaign_options', { p_channel: channel })),
         getCampaignAliasMap(),
         channel === 'email' ? getInstantlyCampaignStatusMap() : Promise.resolve({} as Record<string, InstantlyCampaignStatusEntry>),
     ]);

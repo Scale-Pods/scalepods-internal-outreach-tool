@@ -128,6 +128,7 @@ export default function MasterDashboard({ stats, acquisitionChartData }: { stats
                 const to = searchParams.get('to') || toIso;
                 if (from) params.set('from', from);
                 if (to) params.set('to', to);
+                if (!from && !to) params.set('allTime', 'true'); // date filter cleared
                 params.set('skipCampaigns', 'true');
                 const res = await fetch(`/api/campaigns/dashboard?${params.toString()}`);
                 if (!res.ok) {

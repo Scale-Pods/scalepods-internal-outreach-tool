@@ -96,6 +96,13 @@ export function CampaignDateProvider({ children }: { children: React.ReactNode }
     }, [pathname]);
 
     const setDateRange = useCallback((range: CampaignDateRange | undefined, label?: string) => {
+        // Campaign pages always show a range (their APIs default to 7 days), so
+        // clearing there goes back to it. Other sections treat cleared as all time.
+        if ((!range || !range.from) && pathname.startsWith('/dashboard/campaigns')) {
+            range = getDefaultCampaignDateRange();
+            label = 'Last 7 days';
+        }
+
         if (!range || !range.from) {
             // Cleared
             setDateRangeState({ from: undefined, to: undefined });

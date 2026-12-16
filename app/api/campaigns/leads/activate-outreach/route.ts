@@ -1,3 +1,4 @@
+import { clearSwrCache } from '@/lib/swr-cache';
 import { NextResponse } from "next/server";
 
 export async function POST(request: Request) {
@@ -14,6 +15,7 @@ export async function POST(request: Request) {
             body: JSON.stringify(body),
         });
 
+        clearSwrCache();
         const text = await response.text();
         let data: any = null;
         try {
