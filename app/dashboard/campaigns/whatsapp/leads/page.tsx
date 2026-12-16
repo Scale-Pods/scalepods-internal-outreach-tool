@@ -555,6 +555,7 @@ export default function CampaignWhatsAppLeadsPage() {
                                 <th className="px-4 py-3 text-center">Status</th>
                                 <th className="px-4 py-3 text-center">Sent</th>
                                 <th className="px-4 py-3 text-center">Replies</th>
+                                <th className="px-4 py-3">Last Reply</th>
                                 <th className="px-4 py-3">Tags</th>
                                 <th className="px-4 py-3">Last Contacted</th>
                                 <th className="px-4 py-3 text-right">Actions</th>
@@ -563,7 +564,7 @@ export default function CampaignWhatsAppLeadsPage() {
                         <tbody className="divide-y divide-border">
                             {leads.length === 0 ? (
                                 <tr>
-                                    <td colSpan={10} className="px-4 py-12 text-center text-slate-400">
+                                    <td colSpan={11} className="px-4 py-12 text-center text-slate-400">
                                         No WhatsApp campaign leads found.
                                     </td>
                                 </tr>
@@ -656,6 +657,13 @@ export default function CampaignWhatsAppLeadsPage() {
 
                                         <td className="px-4 py-3 text-center font-bold text-emerald-600">
                                             {lead.repliesCount}
+                                        </td>
+
+                                        <td className="px-4 py-3 text-slate-600 text-[11px]">
+                                            {(() => {
+                                                const reply = [...lead.timeline].reverse().find(m => m.type === 'user');
+                                                return <div className="truncate max-w-[180px]" title={reply?.content}>{reply?.content || '-'}</div>;
+                                            })()}
                                         </td>
 
                                         <td className="px-4 py-3">

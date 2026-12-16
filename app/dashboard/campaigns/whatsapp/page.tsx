@@ -303,7 +303,7 @@ function CampaignWhatsAppOverviewContent() {
                 <MetricCard
                     title="Total Replies"
                     value={stats?.totalReplies ?? 0}
-                    subtitle={`Reply rate: ${stats?.replyRate ?? 0}%`}
+                    subtitle={`${stats?.outboundReplies ?? 0} outbound · ${stats?.inboundReplies ?? 0} inbound · ${stats?.replyRate ?? 0}% outbound reply rate`}
                     icon={Reply}
                     iconColor="text-emerald-600"
                     iconBg="bg-emerald-50"
@@ -366,6 +366,7 @@ function CampaignWhatsAppOverviewContent() {
                                         <th className="px-4 py-3">Campaign</th>
                                         <th className="px-4 py-3 text-right">Leads Contacted</th>
                                         <th className="px-4 py-3 text-right">Messages Sent</th>
+                                        <th className="px-4 py-3 text-right">Failed</th>
                                         <th className="px-4 py-3 text-right">Replies</th>
                                         <th className="px-4 py-3 text-right">PF Leads</th>
                                         <th className="px-4 py-3 text-right">Positive</th>
@@ -374,7 +375,7 @@ function CampaignWhatsAppOverviewContent() {
                                 <tbody className="divide-y divide-border">
                                     {!stats?.campaignBreakdown?.length ? (
                                         <tr>
-                                            <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
+                                            <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
                                                 No campaign WhatsApp data for selected range.
                                             </td>
                                         </tr>
@@ -395,8 +396,14 @@ function CampaignWhatsAppOverviewContent() {
                                                 <td className="px-4 py-3 text-right font-medium text-slate-700">
                                                     {c.messagesSent}
                                                 </td>
+                                                <td className="px-4 py-3 text-right font-medium text-rose-600">
+                                                    {c.failedLeads}
+                                                </td>
                                                 <td className="px-4 py-3 text-right font-bold text-emerald-600">
                                                     {c.totalReplies}
+                                                    <div className="text-[10px] font-medium text-slate-400 whitespace-nowrap">
+                                                        {c.totalReplies - c.inboundReplies} out · {c.inboundReplies} in
+                                                    </div>
                                                 </td>
                                                 <td className="px-4 py-3 text-right font-medium text-purple-600">
                                                     {c.pfLeads}

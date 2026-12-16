@@ -166,6 +166,8 @@ export interface OutreachLeadListItem {
     emailReplied: boolean;
     emailReplyCount: number;
     lastEmailSubject: string | null;
+    lastEmailSentAt: string | null;
+    lastEmailReply: string | null;
     lastContactedAt: string | null;
     createdAt: string | null;
 }
@@ -325,6 +327,8 @@ function normalizeLeadListItem(row: any): OutreachLeadListItem {
     const campaignName = resolveCanonicalCampaignName(row.campaign_id, row.campaign_key, row.campaign_name);
     const customFields = parseJsonField<Record<string, any>>(row.custom_fields);
 
+    const lastSentMs = Math.max(0, ...extractEmailActivityTimestamps(row).stepSentDates);
+
     return {
         id: row.id,
         fullName: row.full_name || 'Unknown',
@@ -353,6 +357,8 @@ function normalizeLeadListItem(row: any): OutreachLeadListItem {
         emailReplied: emailReplyCount > 0 || !!row.email_replied,
         emailReplyCount,
         lastEmailSubject: computedLastSubject,
+        lastEmailSentAt: lastSentMs > 0 ? new Date(lastSentMs).toISOString() : null,
+        lastEmailReply: (Array.isArray(emailReplies) && emailReplies[emailReplies.length - 1]?.body) || null,
         lastContactedAt: row.last_contacted_at,
         createdAt: row.created_at,
     };
@@ -1168,6 +1174,8 @@ export async function getCampaignsSummary(filters: { from?: string; to?: string 
 }
 
 export interface ChannelStats {
+    /** Email only: latest send overall, regardless of the date filter. */
+    lastSentAt?: string | null;
     enrolled: number;
     active: number;
     notStarted: number;
@@ -1202,8 +1210,10 @@ export async function getChannelStats(channel: OutreachChannel, filters: { from?
             let unsubs = 0;
             let bounced = 0;
 
+            let lastSentMs = 0;
             for (const row of emailRows) {
                 const { stepSentDates, replyDates, latestEmailActivityMs } = extractEmailActivityTimestamps(row);
+                lastSentMs = Math.max(lastSentMs, ...stepSentDates);
                 if (stepSentDates.some(t => t >= fromMs && t <= toMs)) emailSent++;
                 if (replyDates.some(t => t >= fromMs && t <= toMs)) emailReplied++;
                 if (row.unsubscribed && latestEmailActivityMs >= fromMs && latestEmailActivityMs <= toMs) unsubs++;
@@ -1219,6 +1229,7 @@ export async function getChannelStats(channel: OutreachChannel, filters: { from?
                 emailReplied,
                 unsubscribed: unsubs,
                 bounced,
+                lastSentAt: lastSentMs > 0 ? new Date(lastSentMs).toISOString() : null,
             };
         }
 

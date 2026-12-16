@@ -76,7 +76,12 @@ export interface CampaignWaLead {
 
 export interface CampaignWaOverviewStats {
     uniqueLeadsContacted: number;
+    /** Unique people who wrote to us: outboundReplies + inboundReplies. */
     totalReplies: number;
+    /** People who replied to our outreach. replyRate is based on this. */
+    outboundReplies: number;
+    /** People who messaged first and were never sent outreach. */
+    inboundReplies: number;
     totalMessagesSent: number;
     pfLeads: number;
     positiveLeads: number;
@@ -90,7 +95,9 @@ export interface CampaignWaOverviewStats {
         campaignColor: CampaignColor;
         leadsContacted: number;
         totalReplies: number;
+        inboundReplies: number;
         messagesSent: number;
+        failedLeads: number;
         pfLeads: number;
         positiveLeads: number;
     }[];
@@ -191,6 +198,22 @@ export function isDispatchedOutreach(msg: CampaignWaMessage): boolean {
     }
 
     return false;
+}
+
+/** Meta reports delivery failures (131026, 131049, ...) on the whatsapp_conversation
+ *  entry, while the matching whatsapp_outreach_message entry can stay 'SENT'.
+ *  Copies the failure onto the outreach entry so it isn't counted as sent. */
+function applyDeliveryFailures(outreach: CampaignWaMessage[], conversation: CampaignWaMessage[]): CampaignWaMessage[] {
+    const failed = new Map<string, string>();
+    conversation.forEach(m => {
+        if (m?.id && String(m.status || '').toUpperCase() === 'FAILED') {
+            failed.set(String(m.id), String(m.error || 'Delivery failed'));
+        }
+    });
+    return outreach.map(m => {
+        const error = failed.get(String(m?.message_id || m?.provider_message_id || m?.id));
+        return error ? { ...m, status: 'FAILED', error: m.error || error } : m;
+    });
 }
 
 /** Determines if a lead was genuinely contacted (has at least 1 dispatched outbound message or active non-failed WhatsApp status).
@@ -437,8 +460,11 @@ export function formatCampaignName(campaignId: number | null, campaignKey: strin
  *  not just leads whose last_contacted_at happens to fall inside it — so a
  *  lead with months of chat history doesn't inflate a 7-day count. */
 export function normalizeCampaignWaLead(row: any, dateRange?: { fromIso?: string; toIso?: string }): CampaignWaLead {
-    const rawOutreach = parseJsonbArray<CampaignWaMessage>(row.whatsapp_outreach_message);
     const rawConversation = parseJsonbArray<CampaignWaMessage>(row.whatsapp_conversation);
+    const rawOutreach = applyDeliveryFailures(
+        parseJsonbArray<CampaignWaMessage>(row.whatsapp_outreach_message),
+        rawConversation
+    );
     const hasDateRange = !!(dateRange?.fromIso || dateRange?.toIso);
 
     // 1. Genuine dispatched messages count (excludes BLOCKED, FAILED, SIMULATED_SEND, errors),
@@ -478,6 +504,12 @@ export function normalizeCampaignWaLead(row: any, dateRange?: { fromIso?: string
         }
     }
 
+    // Nothing got through and the latest attempt failed: don't keep showing 'SENT'.
+    if (dispatchedOutreachAll.length === 0 && customerRepliesAll.length === 0
+        && String(rawOutreach[rawOutreach.length - 1]?.status || '').toUpperCase() === 'FAILED') {
+        derivedStatus = 'FAILED';
+    }
+
     // 3. Lead Contacted Status (at least 1 outbound message dispatched in-range, or — only
     // when there's no date filter — an active non-failed lifetime status).
     const isContacted = isGenuinelyContacted({
@@ -486,7 +518,7 @@ export function normalizeCampaignWaLead(row: any, dateRange?: { fromIso?: string
     }, !hasDateRange);
 
     // 4. Chronological timeline
-    const timeline = buildCampaignWaTimeline(row.whatsapp_outreach_message, dedupedConversation);
+    const timeline = buildCampaignWaTimeline(rawOutreach, dedupedConversation);
 
     // 5. Resolve failure status & latest error string from JSONB items
     const isFailed = String(derivedStatus || '').toUpperCase().includes('FAILED');
@@ -611,6 +643,7 @@ const WA_LEAD_COLUMNS = `
  *  defaults to a 7-day range) instead of pulling every whatsapp-active lead ever
  *  recorded on every request. */
 async function fetchWaLeadsNormalized(filters: Pick<CampaignWaFilterParams, 'from' | 'to'>): Promise<CampaignWaLead[]> {
+    const buildQuery = () => {
     let query = supabaseAdmin
         .from('outreach_leads')
         .select(WA_LEAD_COLUMNS)
@@ -624,12 +657,22 @@ async function fetchWaLeadsNormalized(filters: Pick<CampaignWaFilterParams, 'fro
         query = query.or(`and(last_contacted_at.gte.${fromIso},last_contacted_at.lte.${toIso}),and(last_contacted_at.is.null,created_at.gte.${fromIso},created_at.lte.${toIso})`);
     }
 
-    query = query.order('last_contacted_at', { ascending: false, nullsFirst: false }).limit(20000);
+    return query.order('last_contacted_at', { ascending: false, nullsFirst: false }).order('id', { ascending: true });
+    };
 
-    const [{ data: leads, error }, aliasMap] = await Promise.all([
-        query,
-        getCampaignAliasMap(),
-    ]);
+    // Supabase caps a response at 1000 rows, so page through the results.
+    const fetchAll = async () => {
+        const data: any[] = [];
+        for (let offset = 0; offset < 20000; offset += 1000) {
+            const res = await buildQuery().range(offset, offset + 999);
+            if (res.error) return { data, error: res.error };
+            data.push(...(res.data || []));
+            if ((res.data || []).length < 1000) break;
+        }
+        return { data, error: null };
+    };
+
+    const [{ data: leads, error }, aliasMap] = await Promise.all([fetchAll(), getCampaignAliasMap()]);
     if (error) {
         console.error('[campaign-whatsapp] fetchWaLeadsNormalized Supabase query error:', {
             message: error.message,
@@ -739,6 +782,7 @@ function computeWaOverviewStats(filtered: CampaignWaLead[]): CampaignWaOverviewS
     let totalMessagesSent = 0;
     let pfLeads = 0;
     let positiveLeads = 0;
+    let inboundReplies = 0;
 
     const campaignMap: Record<string, {
         campaignId: string;
@@ -747,7 +791,9 @@ function computeWaOverviewStats(filtered: CampaignWaLead[]): CampaignWaOverviewS
         campaignColor: CampaignColor;
         leadsContacted: number;
         totalReplies: number;
+        inboundReplies: number;
         messagesSent: number;
+        failedLeads: number;
         pfLeads: number;
         positiveLeads: number;
     }> = {};
@@ -759,7 +805,11 @@ function computeWaOverviewStats(filtered: CampaignWaLead[]): CampaignWaOverviewS
         if (isContacted) uniqueLeadsContacted++;
 
         totalMessagesSent += lead.messagesSentCount;
-        totalReplies += lead.repliesCount;
+        // Replies are counted as people, not individual messages.
+        const replied = lead.repliesCount > 0 ? 1 : 0;
+        const inbound = lead.outreachMessages.length === 0 ? replied : 0;
+        totalReplies += replied;
+        inboundReplies += inbound;
 
         if (lead.isPf) pfLeads++;
         if (lead.isPositive) positiveLeads++;
@@ -781,7 +831,9 @@ function computeWaOverviewStats(filtered: CampaignWaLead[]): CampaignWaOverviewS
                 campaignColor: lead.campaignColor,
                 leadsContacted: 0,
                 totalReplies: 0,
+                inboundReplies: 0,
                 messagesSent: 0,
+                failedLeads: 0,
                 pfLeads: 0,
                 positiveLeads: 0,
             };
@@ -789,15 +841,17 @@ function computeWaOverviewStats(filtered: CampaignWaLead[]): CampaignWaOverviewS
             campaignMap[cKey].campaignAlias = lead.campaignAlias;
         }
         if (isContacted) campaignMap[cKey].leadsContacted++;
-        campaignMap[cKey].totalReplies += lead.repliesCount;
+        campaignMap[cKey].totalReplies += replied;
+        campaignMap[cKey].inboundReplies += inbound;
         campaignMap[cKey].messagesSent += lead.messagesSentCount;
+        if (!isContacted && lead.isFailed) campaignMap[cKey].failedLeads++;
         if (lead.isPf) campaignMap[cKey].pfLeads++;
         if (lead.isPositive) campaignMap[cKey].positiveLeads++;
     });
 
-    const repliedLeadsCount = filtered.filter(l => l.isContacted && l.hasReplied).length;
+    const outboundReplies = totalReplies - inboundReplies;
     const replyRate = uniqueLeadsContacted > 0
-        ? Math.round((repliedLeadsCount / uniqueLeadsContacted) * 1000) / 10
+        ? Math.round((outboundReplies / uniqueLeadsContacted) * 1000) / 10
         : 0;
 
     return {
@@ -808,7 +862,9 @@ function computeWaOverviewStats(filtered: CampaignWaLead[]): CampaignWaOverviewS
         positiveLeads,
         totalEnrolled: filtered.length,
         replyRate,
-        uniqueRepliedLeads: repliedLeadsCount,
+        outboundReplies,
+        inboundReplies,
+        uniqueRepliedLeads: outboundReplies,
         campaignBreakdown: Object.values(campaignMap),
         stepBreakdown: Object.entries(stepMap).map(([step, count]) => ({
             step: Number(step),
@@ -998,7 +1054,9 @@ export async function getCampaignWaAnalytics(filters: CampaignWaFilterParams = {
 
     leads.forEach(l => {
         l.dispatchedOutreachInRange.forEach(m => bumpDaily(m.attempted_at || m.timestamp, 'sent'));
-        l.customerRepliesInRange.forEach(m => bumpDaily(m.timestamp || m.attempted_at, 'replies'));
+        // One per person (their first reply in range), matching totalReplies.
+        const first = l.customerRepliesInRange[0];
+        if (first) bumpDaily(first.timestamp || first.attempted_at, 'replies');
     });
 
     const trendData = Object.values(dailyMap).slice(-14);

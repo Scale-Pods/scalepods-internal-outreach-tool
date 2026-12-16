@@ -279,7 +279,7 @@ export default function CampaignWhatsAppAnalyticsPage() {
                         {stats?.totalReplies ?? 0}
                     </div>
                     <div className="text-[11px] text-emerald-600 font-bold mt-0.5">
-                        {stats?.replyRate ?? 0}% reply rate
+                        {stats?.outboundReplies ?? 0} outbound · {stats?.inboundReplies ?? 0} inbound · {stats?.replyRate ?? 0}% outbound reply rate
                     </div>
                 </Card>
 

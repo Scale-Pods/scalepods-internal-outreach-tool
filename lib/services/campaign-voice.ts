@@ -331,28 +331,49 @@ function last10Digits(phone?: string | null): string {
  *  then resolves campaign/lead attribution via a small targeted outreach_leads lookup
  *  scoped only to the phone numbers present in that result set. */
 async function fetchSarvamCallsWithAttribution(filters: Pick<CampaignVoiceFilterParams, 'from' | 'to'>): Promise<CampaignVoiceCall[]> {
-    let query = supabaseAdmin
-        .from('vapi_call_logs')
-        .select('id, started_at, customer_phone, customer_name, duration_seconds, status, cost_usd, summary, recording_url, transcript, created_at, vapi_account, assistantId, type')
-        .ilike('vapi_account', SARVAM_ACCOUNT)
-        .order('started_at', { ascending: true })
-        .limit(10000);
+    // Supabase caps a response at 1000 rows, so page through the results.
+    const rows: any[] = [];
+    for (let offset = 0; offset < 20000; offset += 1000) {
+        let query = supabaseAdmin
+            .from('vapi_call_logs')
+            .select('id, started_at, customer_phone, customer_name, duration_seconds, status, cost_usd, summary, recording_url, transcript, created_at, vapi_account, assistantId, type')
+            .ilike('vapi_account', SARVAM_ACCOUNT)
+            .order('started_at', { ascending: true })
+            .order('id', { ascending: true })
+            .range(offset, offset + 999);
 
-    if (filters.from) {
-        query = query.gte('created_at', filters.from);
-    }
-    if (filters.to) {
-        query = query.lte('created_at', filters.to);
+        if (filters.from) query = query.gte('created_at', filters.from);
+        if (filters.to) query = query.lte('created_at', filters.to);
+
+        const { data, error } = await query;
+        if (error) {
+            console.error('[campaign-voice] vapi_call_logs fetch error:', error);
+            throw new Error(error.message || 'Failed to fetch vapi_call_logs');
+        }
+        rows.push(...(data || []));
+        if ((data || []).length < 1000) break;
     }
 
-    const { data: calls, error } = await query;
-    if (error) {
-        console.error('[campaign-voice] vapi_call_logs fetch error:', error);
-        throw new Error(error.message || 'Failed to fetch vapi_call_logs');
+    // Each lead's call_N_ref names the vapi_call_logs row for that attempt.
+    const calledLeads: any[] = [];
+    for (let offset = 0; offset < 20000; offset += 1000) {
+        const { data, error } = await supabaseAdmin
+            .from('outreach_leads')
+            .select('id, full_name, first_name, last_name, mobile_number, company_name, campaign_id, campaign_key, assigned_lead, call_1_date, call_1_status, call_1_sentiment, call_1_note, call_1_ref, call_2_date, call_2_status, call_2_sentiment, call_2_note, call_2_ref, call_3_date, call_3_status, call_3_sentiment, call_3_note, call_3_ref')
+            .or('call_1_date.not.is.null,call_2_date.not.is.null,call_3_date.not.is.null')
+            .order('id', { ascending: true })
+            .range(offset, offset + 999);
+        if (error) throw new Error(error.message || 'Failed to fetch lead call attempts');
+        calledLeads.push(...(data || []));
+        if ((data || []).length < 1000) break;
     }
-
-    const rows = calls || [];
-    if (rows.length === 0) return [];
+    const slotByRef = new Map<string, { lead: any; callNumber: 1 | 2 | 3 }>();
+    calledLeads.forEach(lead => {
+        ([1, 2, 3] as const).forEach(callNumber => {
+            const ref = lead[`call_${callNumber}_ref`];
+            if (ref) slotByRef.set(String(ref), { lead, callNumber });
+        });
+    });
 
     // Resolve lead/campaign attribution only for the phone numbers actually present here.
     const phoneDigitsSet = new Set<string>();
@@ -404,7 +425,10 @@ async function fetchSarvamCallsWithAttribution(filters: Pick<CampaignVoiceFilter
     // Rank calls to the same phone number chronologically to derive a "touch" number (1/2/3+).
     const touchCounters = new Map<string, number>();
 
-    return rows.map(r => {
+    const logged = rows.map(r => {
+        const slot = slotByRef.get(String(r.id));
+        if (slot) return mapVapiRowToCall(r, slot.lead, slot.callNumber, aliasMap);
+
         const digits = last10Digits(r.customer_phone);
         const lead = digits ? leadByPhone.get(digits) : undefined;
 
@@ -412,8 +436,36 @@ async function fetchSarvamCallsWithAttribution(filters: Pick<CampaignVoiceFilter
         touchCounters.set(digits, touchIndex);
         const callNumber = (Math.min(touchIndex, 3) as 1 | 2 | 3);
 
-        return mapVapiRowToCall(r, lead, callNumber, aliasMap);
-    }).sort((a, b) => parseSafeTimestamp(b.callDate) - parseSafeTimestamp(a.callDate));
+        // Not referenced by any attempt slot, so don't borrow another attempt's sentiment/note.
+        const identity = lead && { ...lead, call_1_sentiment: null, call_2_sentiment: null, call_3_sentiment: null, call_1_note: null, call_2_note: null, call_3_note: null };
+        return mapVapiRowToCall(r, identity, callNumber, aliasMap);
+    });
+
+    // Attempts that failed before a call log was written exist only on the lead.
+    const loggedIds = new Set(rows.map(r => String(r.id)));
+    const fromMs = filters.from ? parseSafeTimestamp(filters.from) : -Infinity;
+    const toMs = filters.to ? parseSafeTimestamp(filters.to) : Infinity;
+    const unlogged: CampaignVoiceCall[] = [];
+    calledLeads.forEach(lead => {
+        ([1, 2, 3] as const).forEach(callNumber => {
+            const date = lead[`call_${callNumber}_date`];
+            const ref = lead[`call_${callNumber}_ref`];
+            const status = lead[`call_${callNumber}_status`];
+            // Only failures: other statuses may belong to logs outside this range or account.
+            if (!date || String(status).toLowerCase() !== 'failed' || loggedIds.has(String(ref))) return;
+            const t = parseSafeTimestamp(date);
+            if (t < fromMs || t > toMs) return;
+            unlogged.push(mapVapiRowToCall({
+                id: ref || `${lead.id}-call-${callNumber}`,
+                started_at: new Date(t).toISOString(),
+                customer_phone: lead.mobile_number,
+                status,
+                summary: lead[`call_${callNumber}_note`],
+            }, lead, callNumber, aliasMap));
+        });
+    });
+
+    return [...logged, ...unlogged].sort((a, b) => parseSafeTimestamp(b.callDate) - parseSafeTimestamp(a.callDate));
 }
 
 /** Maps a single vapi_call_logs row (+ its resolved outreach_leads attribution, if any)

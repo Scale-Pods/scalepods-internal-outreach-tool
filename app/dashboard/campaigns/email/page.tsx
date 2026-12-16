@@ -52,6 +52,10 @@ function useDebouncedValue<T>(value: T, delayMs: number): T {
 
 const LEADS_PER_PAGE = 15;
 
+function formatDay(iso: string | null | undefined) {
+    return iso ? new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }) : "—";
+}
+
 function CampaignEmailInner() {
     const router = useRouter();
     const pathname = usePathname();
@@ -234,6 +238,12 @@ function CampaignEmailInner() {
                 <StatBox label="Bounced" value={stats?.bounced ?? 0} icon={AlertCircle} color="amber" />
             </div>
 
+            {stats && stats.emailSent === 0 && stats.lastSentAt && (
+                <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 shrink-0">
+                    No emails were sent in this date range. The last send was on {formatDay(stats.lastSentAt)}. Widen the date filter to include it.
+                </p>
+            )}
+
             {campaignOptions.some(opt => opt.instantlyStatus !== null && opt.instantlyStatus !== undefined) && (
                 <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                     <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider shrink-0 mr-1">
@@ -347,9 +357,12 @@ function CampaignEmailInner() {
                                     <th className="px-3 py-2.5">Campaign</th>
                                     <th className="px-3 py-2.5">Full Name</th>
                                     <th className="px-3 py-2.5">Email</th>
+                                    <th className="px-3 py-2.5">Company</th>
                                     <th className="px-3 py-2.5 text-center">Sequence Progress</th>
                                     <th className="px-3 py-2.5">Last Subject</th>
+                                    <th className="px-3 py-2.5">Last Sent</th>
                                     <th className="px-3 py-2.5 text-center">Replied</th>
+                                    <th className="px-3 py-2.5">Last Reply</th>
                                     <th className="px-3 py-2.5">Reply Sentiment</th>
                                     <th className="px-3 py-2.5 text-center">Unsubscribed</th>
                                     <th className="px-3 py-2.5 text-center">Bounced</th>
@@ -357,7 +370,7 @@ function CampaignEmailInner() {
                             </thead>
                             <tbody className="divide-y divide-border">
                                 {!loading && leads.length === 0 ? (
-                                    <tr><td colSpan={9} className="px-3 py-12 text-center text-slate-400 text-sm">No leads found.</td></tr>
+                                    <tr><td colSpan={12} className="px-3 py-12 text-center text-slate-400 text-sm">No leads found.</td></tr>
                                 ) : (
                                     leads.map((lead) => {
                                         const color = campaignColor(lead.campaignId);
@@ -377,6 +390,7 @@ function CampaignEmailInner() {
                                                 </td>
                                                 <td className="px-3 py-2 font-semibold text-slate-900 text-xs whitespace-nowrap">{lead.fullName}</td>
                                                 <td className="px-3 py-2 text-slate-500 text-[11px] whitespace-nowrap">{lead.email || "—"}</td>
+                                                <td className="px-3 py-2 text-slate-600 text-[11px] max-w-[160px] truncate">{lead.companyName || "—"}</td>
                                                 <td className="px-3 py-2">
                                                     <div className="flex items-center gap-2 justify-center">
                                                         <div className="w-16 h-1.5 bg-slate-100 rounded-full overflow-hidden">
@@ -386,9 +400,11 @@ function CampaignEmailInner() {
                                                     </div>
                                                 </td>
                                                 <td className="px-3 py-2 text-slate-500 text-[11px] max-w-[220px] truncate">{lead.lastEmailSubject || "—"}</td>
+                                                <td className="px-3 py-2 text-slate-500 text-[11px] whitespace-nowrap">{formatDay(lead.lastEmailSentAt)}</td>
                                                 <td className="px-3 py-2 text-center">
                                                     {lead.emailReplied ? <Badge className="bg-cyan-100 text-cyan-700 hover:bg-cyan-100 border-none text-[9px] font-bold">YES ({lead.emailReplyCount})</Badge> : <span className="text-slate-300 text-[10px]">—</span>}
                                                 </td>
+                                                <td className="px-3 py-2 text-slate-600 text-[11px] max-w-[200px] truncate" title={lead.lastEmailReply || undefined}>{lead.lastEmailReply || "—"}</td>
                                                 <td className="px-3 py-2">
                                                     <ReplySentimentBadge sentiment={lead.replySentiment} showNone />
                                                 </td>

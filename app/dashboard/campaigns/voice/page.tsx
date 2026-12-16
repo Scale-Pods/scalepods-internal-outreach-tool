@@ -423,19 +423,21 @@ export default function CampaignVoiceOverviewPage() {
                                     <th className="px-4 py-3">Campaign</th>
                                     <th className="px-4 py-3">Lead Name</th>
                                     <th className="px-4 py-3">Phone</th>
+                                    <th className="px-4 py-3">Company</th>
                                     <th className="px-4 py-3 text-center">Touch</th>
                                     <th className="px-4 py-3 text-center">Direction</th>
                                     <th className="px-4 py-3 text-center">Status</th>
                                     <th className="px-4 py-3 text-center">Sentiment</th>
                                     <th className="px-4 py-3 text-center">Duration</th>
                                     <th className="px-4 py-3">Call Date</th>
+                                    <th className="px-4 py-3">Summary</th>
                                     <th className="px-4 py-3 text-right">Action</th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-border">
                                 {recentCalls.length === 0 ? (
                                     <tr>
-                                        <td colSpan={10} className="px-4 py-8 text-center text-slate-400">
+                                        <td colSpan={12} className="px-4 py-8 text-center text-slate-400">
                                             No recent call activity found.
                                         </td>
                                     </tr>
@@ -459,6 +461,9 @@ export default function CampaignVoiceOverviewPage() {
                                             </td>
                                             <td className="px-4 py-3 text-slate-600 font-mono text-[11px]">
                                                 {c.phone}
+                                            </td>
+                                            <td className="px-4 py-3 text-slate-600 text-[11px] max-w-[160px] truncate">
+                                                {c.companyName || '-'}
                                             </td>
                                             <td className="px-4 py-3 text-center font-bold text-slate-700">
                                                 Call {c.callNumber}
@@ -511,6 +516,9 @@ export default function CampaignVoiceOverviewPage() {
                                                     hour: '2-digit',
                                                     minute: '2-digit',
                                                 }) : '—'}
+                                            </td>
+                                            <td className="px-4 py-3 text-slate-500 text-[11px] max-w-[240px] truncate" title={c.summary || undefined}>
+                                                {c.summary || '-'}
                                             </td>
                                             <td className="px-4 py-3 text-right" onClick={e => e.stopPropagation()}>
                                                 <Button
