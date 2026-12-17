@@ -11,8 +11,8 @@ import { cn } from "@/lib/utils";
 import { SPLoader } from "@/components/sp-loader";
 import { DateRangePicker } from "@/components/ui/date-range-picker";
 import { useCampaignDateRange } from "@/context/CampaignDateContext";
-import { LinkedInAccountBadge, LinkedInBatchBadge, accountColorClasses, batchColorClasses } from "@/components/dashboard/linkedin-account-badge";
-import type { DataBatch } from "@/lib/services/linkedin-sheets";
+import { LinkedInAccountBadge, LinkedInBatchBadge, accountColorClasses, batchColorClasses, BATCH_ACTIVE_TEXT } from "@/components/dashboard/linkedin-account-badge";
+import { LINKEDIN_BATCHES, type DataBatch } from "@/lib/services/linkedin-sheets";
 import { getLinkedInClientCache, fetchLinkedInClient, prefetchLinkedInSections } from "@/lib/services/linkedin-client-cache";
 
 interface BatchBreakdown {
@@ -76,12 +76,16 @@ interface DashboardStats {
 export default function LinkedInDashboardPage() {
     const router = useRouter();
     const { dateRange, setDateRange, fromIso, toIso } = useCampaignDateRange();
+    const [batchFilter, setBatchFilter] = useState<DataBatch[]>([]);
+    const toggleBatchFilter = (b: DataBatch) =>
+        setBatchFilter(prev => prev.includes(b) ? prev.filter(x => x !== b) : [...prev, b]);
     const qs = useMemo(() => {
         const params = new URLSearchParams();
         if (fromIso) params.set('from', fromIso);
         if (toIso) params.set('to', toIso);
+        if (batchFilter.length > 0) params.set('batch', batchFilter.join(','));
         return params.toString();
-    }, [fromIso, toIso]);
+    }, [fromIso, toIso, batchFilter]);
 
     const cacheKey = `/api/linkedin/dashboard${qs ? `?${qs}` : ''}`;
     const [stats, setStats] = useState<DashboardStats | null>(() => getLinkedInClientCache<DashboardStats>(cacheKey));
@@ -129,7 +133,8 @@ export default function LinkedInDashboardPage() {
         ? Math.min((stats.quota.sentCount / stats.quota.dailyCap) * 100, 100)
         : 0;
 
-    if (loading) return <SPLoader />;
+    // Full-page loader only on first load; switching batch keeps the page (and selector) on screen.
+    if (loading && !stats) return <SPLoader />;
 
     return (
         <div className="space-y-8 pb-10 pt-6 relative min-h-[500px] px-6">
@@ -141,6 +146,23 @@ export default function LinkedInDashboardPage() {
                     </p>
                 </div>
                 <div className="flex items-center gap-2 flex-wrap shrink-0">
+                    <div className="flex items-center bg-slate-100 rounded-lg p-1 gap-0.5">
+                        <button
+                            onClick={() => setBatchFilter([])}
+                            className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all ${batchFilter.length === 0 ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                        >
+                            All
+                        </button>
+                        {LINKEDIN_BATCHES.map(b => (
+                            <button
+                                key={b.id}
+                                onClick={() => toggleBatchFilter(b.id)}
+                                className={`px-3 py-1.5 rounded-md text-xs font-bold whitespace-nowrap transition-all ${batchFilter.includes(b.id) ? `bg-white shadow-sm ${BATCH_ACTIVE_TEXT[b.id]}` : 'text-slate-500 hover:text-slate-700'}`}
+                            >
+                                {b.label}
+                            </button>
+                        ))}
+                    </div>
                     <DateRangePicker
                         value={dateRange}
                         onUpdate={({ range, label }) => setDateRange(range, label)}
@@ -331,7 +353,7 @@ export default function LinkedInDashboardPage() {
                         <>
                             <div className="space-y-3">
                                 {paginatedReplies.map(r => (
-                                    <div key={r.personId} className="rounded-lg border border-border bg-slate-50/60 p-4">
+                                    <div key={`${r.batch}:${r.personId}`} className="rounded-lg border border-border bg-slate-50/60 p-4">
                                         <div className="flex items-start justify-between gap-3 mb-2">
                                             <div className="min-w-0">
                                                 <p className="text-sm font-bold text-slate-900 truncate">{r.fullName}</p>

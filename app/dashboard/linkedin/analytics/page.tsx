@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { SPLoader } from "@/components/sp-loader";
 import { cn } from "@/lib/utils";
 import { LINKEDIN_ACCOUNTS, LINKEDIN_BATCHES, getBatchLabel, getAccountMeta, buildConversationThreads, isDateInRange, isLeadInDateRange, normalizeDateBoundary, type LinkedInQuota, type LinkedInLead, type LinkedInMessage, type DataBatch } from "@/lib/services/linkedin-sheets";
-import { LinkedInAccountBadge, LinkedInBatchBadge, accountColorClasses, batchColorClasses } from "@/components/dashboard/linkedin-account-badge";
+import { LinkedInAccountBadge, LinkedInBatchBadge, accountColorClasses, batchColorClasses, BATCH_ACTIVE_TEXT } from "@/components/dashboard/linkedin-account-badge";
 import { DateRangePicker } from "@/components/ui/date-range-picker";
 import { useCampaignDateRange } from "@/context/CampaignDateContext";
 import { getLinkedInClientCache, fetchLinkedInClient, prefetchLinkedInSections } from "@/lib/services/linkedin-client-cache";
@@ -54,6 +54,9 @@ export default function LinkedInAnalyticsPage() {
     const { dateRange, setDateRange } = useCampaignDateRange();
     const [repliesPage, setRepliesPage] = useState(1);
     const repliesPerPage = 10;
+    const [batchFilter, setBatchFilter] = useState<DataBatch[]>([]);
+    const toggleBatchFilter = (b: DataBatch) =>
+        setBatchFilter(prev => prev.includes(b) ? prev.filter(x => x !== b) : [...prev, b]);
 
     const fetchData = async (force = false) => {
         const hasQuota = !!getLinkedInClientCache("/api/linkedin/quota");
@@ -88,7 +91,8 @@ export default function LinkedInAnalyticsPage() {
         prefetchLinkedInSections();
     }, []);
 
-    const filteredData = useMemo(() => {
+    // Date-filtered data across ALL batches (feeds the per-batch comparison table).
+    const datedData = useMemo(() => {
         if (!dateRange?.from) {
             return { quota, leads, messages };
         }
@@ -101,6 +105,16 @@ export default function LinkedInAnalyticsPage() {
             messages: messages.filter(m => isDateInRange(m.sentAt, from, to)),
         };
     }, [quota, leads, messages, dateRange]);
+
+    // Same data narrowed to the selected batches (empty = all). Quota Tracker has no batch split.
+    const filteredData = useMemo(() => {
+        if (batchFilter.length === 0) return datedData;
+        return {
+            quota: datedData.quota,
+            leads: datedData.leads.filter(l => batchFilter.includes(l.batch)),
+            messages: datedData.messages.filter(m => batchFilter.includes(m.batch)),
+        };
+    }, [datedData, batchFilter]);
 
     const stats = useMemo(() => {
         const { quota: fQuota, leads: fLeads, messages: fMessages } = filteredData;
@@ -141,7 +155,7 @@ export default function LinkedInAnalyticsPage() {
         };
     }, [filteredData]);
 
-    useEffect(() => { setRepliesPage(1); }, [dateRange]);
+    useEffect(() => { setRepliesPage(1); }, [dateRange, batchFilter]);
 
     const totalRepliesPages = Math.ceil(stats.replies.length / repliesPerPage) || 1;
     const paginatedReplies = stats.replies.slice((repliesPage - 1) * repliesPerPage, repliesPage * repliesPerPage);
@@ -158,16 +172,21 @@ export default function LinkedInAnalyticsPage() {
     }, [filteredData.quota]);
 
     // Bifurcation by LinkedIn sender Account ID, joined across Leads, Conversations & Quota Tracker.
-    const threads = useMemo(() => buildConversationThreads(filteredData.messages, filteredData.leads), [filteredData.messages, filteredData.leads]);
+    const allThreads = useMemo(() => buildConversationThreads(datedData.messages, datedData.leads), [datedData.messages, datedData.leads]);
+    const threads = useMemo(
+        () => batchFilter.length === 0 ? allThreads : allThreads.filter(t => batchFilter.includes(t.batch)),
+        [allThreads, batchFilter]
+    );
 
-    // Batch bifurcation, one row per sheet batch. Quota Tracker has no batch split.
+    // Batch bifurcation, one row per sheet batch. Always shows every batch (ignores the
+    // batch filter) so batches can be compared. Quota Tracker has no batch split.
     const batchBreakdown = useMemo(() => {
         return LINKEDIN_BATCHES.map(({ id: batch }) => {
-            const batchLeads = filteredData.leads.filter(l => l.batch === batch);
+            const batchLeads = datedData.leads.filter(l => l.batch === batch);
             const batchConnected = batchLeads.filter(l => l.status.trim() && l.connectionStatus.trim()).length;
             const batchRequestsSent = batchLeads.filter(l => l.status.trim()).length;
             const batchReplied = batchLeads.filter(l => l.replyText.trim()).length;
-            const batchThreads = threads.filter(t => t.batch === batch);
+            const batchThreads = allThreads.filter(t => t.batch === batch);
             return {
                 batch,
                 totalLeads: batchLeads.length,
@@ -179,7 +198,7 @@ export default function LinkedInAnalyticsPage() {
                 messages: batchThreads.reduce((sum, t) => sum + t.messages.length, 0),
             };
         });
-    }, [filteredData.leads, threads]);
+    }, [datedData.leads, allThreads]);
 
     const accountBreakdown = useMemo(() => {
         // Restricted to the known LinkedIn sender accounts only — stray/unknown
@@ -220,6 +239,23 @@ export default function LinkedInAnalyticsPage() {
                     <p className="text-slate-500 text-sm">Quota usage, connections and messaging performance</p>
                 </div>
                 <div className="flex items-center gap-2 flex-wrap shrink-0">
+                    <div className="flex items-center bg-slate-100 rounded-lg p-1 gap-0.5">
+                        <button
+                            onClick={() => setBatchFilter([])}
+                            className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all ${batchFilter.length === 0 ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                        >
+                            All
+                        </button>
+                        {LINKEDIN_BATCHES.map(b => (
+                            <button
+                                key={b.id}
+                                onClick={() => toggleBatchFilter(b.id)}
+                                className={`px-3 py-1.5 rounded-md text-xs font-bold whitespace-nowrap transition-all ${batchFilter.includes(b.id) ? `bg-white shadow-sm ${BATCH_ACTIVE_TEXT[b.id]}` : 'text-slate-500 hover:text-slate-700'}`}
+                            >
+                                {b.label}
+                            </button>
+                        ))}
+                    </div>
                     <DateRangePicker
                         value={dateRange}
                         onUpdate={({ range, label }) => setDateRange(range, label)}
@@ -439,7 +475,7 @@ export default function LinkedInAnalyticsPage() {
                         <>
                             <div className="space-y-3">
                                 {paginatedReplies.map(r => (
-                                    <div key={r.personId} className="rounded-lg border border-border bg-slate-50/60 p-4">
+                                    <div key={`${r.batch}:${r.personId}`} className="rounded-lg border border-border bg-slate-50/60 p-4">
                                         <div className="flex items-start justify-between gap-3 mb-2">
                                             <div className="min-w-0">
                                                 <p className="text-sm font-bold text-slate-900 truncate">{r.fullName}</p>

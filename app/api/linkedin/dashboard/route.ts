@@ -23,13 +23,25 @@ export async function GET(req: Request) {
             getLinkedInQuota(refresh),
         ]);
 
-        const leads = (fromDate || toDate)
+        // Date-filtered data across ALL batches (feeds the per-batch comparison table).
+        const datedLeads = (fromDate || toDate)
             ? allLeads.filter(l => isLeadInDateRange(l, fromDate, toDate))
             : allLeads;
 
-        const messages = (fromDate || toDate)
+        const datedMessages = (fromDate || toDate)
             ? allMessages.filter(m => isDateInRange(m.sentAt, fromDate, toDate))
             : allMessages;
+
+        // Optional batch filter: ?batch=old,new_1 (empty / missing = all batches).
+        const validBatches = new Set<string>(LINKEDIN_BATCHES.map(b => b.id));
+        const batchFilter = (searchParams.get('batch') || '')
+            .split(',')
+            .map(s => s.trim())
+            .filter(s => validBatches.has(s));
+        const inSelectedBatch = (b: string) => batchFilter.length === 0 || batchFilter.includes(b);
+
+        const leads = datedLeads.filter(l => inSelectedBatch(l.batch));
+        const messages = datedMessages.filter(m => inSelectedBatch(m.batch));
 
         const quota = (fromDate || toDate)
             ? allQuota.filter(q => isDateInRange(q.date || q.lastSentAt, fromDate, toDate))
@@ -54,16 +66,18 @@ export async function GET(req: Request) {
         const totalSentToday = quota.reduce((sum, q) => sum + q.sentCount, 0);
         const totalRemaining = quota.reduce((sum, q) => sum + q.remainingQuota, 0);
 
-        const threads = buildConversationThreads(messages, leads);
+        const allThreads = buildConversationThreads(datedMessages, datedLeads);
+        const threads = batchFilter.length === 0 ? allThreads : allThreads.filter(t => inSelectedBatch(t.batch));
 
         // Batch bifurcation across the Leads and Conversations tabs.
+        // Always shows every batch (ignores the batch filter) so batches can be compared.
         // Quota Tracker has no batch split, so it's left out of this breakdown.
         const batchBreakdown = LINKEDIN_BATCHES.map(({ id: batch }) => {
-            const batchLeads = leads.filter(l => l.batch === batch);
+            const batchLeads = datedLeads.filter(l => l.batch === batch);
             const batchConnected = batchLeads.filter(l => l.status.trim() && l.connectionStatus.trim()).length;
             const batchRequestsSent = batchLeads.filter(l => l.status.trim()).length;
             const batchReplied = batchLeads.filter(l => l.replyText.trim()).length;
-            const batchThreads = threads.filter(t => t.batch === batch);
+            const batchThreads = allThreads.filter(t => t.batch === batch);
 
             return {
                 batch,
