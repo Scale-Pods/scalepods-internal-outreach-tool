@@ -96,8 +96,10 @@ export default function UploadLeadsPage() {
         return () => { cancelled = true; };
     }, []);
 
+    // Name first so it is never the part that gets clipped in the narrow dropdown.
+    const campaignName = (c: { id: number }) => campaignNames[String(c.id)] || "";
     const campaignLabel = (c: { id: number; label: string }) =>
-        `${c.label} (${campaignNames[String(c.id)] || "not named yet"})`;
+        campaignName(c) ? `${campaignName(c)} (${c.label})` : `${c.label} (not named yet)`;
 
     useEffect(() => {
         if (typeof window !== "undefined") {
@@ -408,7 +410,7 @@ export default function UploadLeadsPage() {
                                     <Select value={campaignId} onValueChange={setCampaignId} disabled={!file}>
                                         <SelectTrigger className="h-10 w-full" title={selectedCampaign ? campaignLabel(selectedCampaign) : undefined}>
                                             <SelectValue placeholder="Select a campaign...">
-                                                {selectedCampaign ? campaignLabel(selectedCampaign) : undefined}
+                                                {selectedCampaign ? (campaignName(selectedCampaign) || selectedCampaign.label) : undefined}
                                             </SelectValue>
                                         </SelectTrigger>
                                         <SelectContent>
@@ -420,6 +422,11 @@ export default function UploadLeadsPage() {
                                         </SelectContent>
                                     </Select>
                                     {!file && <p className="text-[11px] text-slate-400 mt-1.5">Upload a file first to assign a campaign.</p>}
+                                    {selectedCampaign && (
+                                        <p className="text-[11px] text-slate-500 mt-1.5 break-words">
+                                            {selectedCampaign.label}{campaignName(selectedCampaign) ? ` — ${campaignName(selectedCampaign)}` : " — not named yet"}
+                                        </p>
+                                    )}
                                 </div>
 
                                 <div>
