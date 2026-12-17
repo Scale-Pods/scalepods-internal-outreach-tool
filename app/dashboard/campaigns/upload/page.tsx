@@ -82,6 +82,22 @@ export default function UploadLeadsPage() {
     const [uploadState, setUploadState] = useState<UploadState>("idle");
     const [uploadResult, setUploadResult] = useState<any>(null);
     const [uploadErrors, setUploadErrors] = useState<string[]>([]);
+    const [campaignNames, setCampaignNames] = useState<Record<string, string>>({});
+
+    // Real campaign names (same source as Assign Person / Studio), shown in brackets in the dropdown.
+    useEffect(() => {
+        let cancelled = false;
+        fetch("/api/campaigns/aliases")
+            .then((res) => (res.ok ? res.json() : null))
+            .then((json) => {
+                if (!cancelled && json?.aliases) setCampaignNames(json.aliases);
+            })
+            .catch(() => {});
+        return () => { cancelled = true; };
+    }, []);
+
+    const campaignLabel = (c: { id: number; label: string }) =>
+        `${c.label} (${campaignNames[String(c.id)] || "not named yet"})`;
 
     useEffect(() => {
         if (typeof window !== "undefined") {
@@ -390,13 +406,15 @@ export default function UploadLeadsPage() {
                                         <Megaphone className="h-3.5 w-3.5" /> Assign to Campaign
                                     </Label>
                                     <Select value={campaignId} onValueChange={setCampaignId} disabled={!file}>
-                                        <SelectTrigger className="h-10">
-                                            <SelectValue placeholder="Select a campaign..." />
+                                        <SelectTrigger className="h-10 w-full" title={selectedCampaign ? campaignLabel(selectedCampaign) : undefined}>
+                                            <SelectValue placeholder="Select a campaign...">
+                                                {selectedCampaign ? campaignLabel(selectedCampaign) : undefined}
+                                            </SelectValue>
                                         </SelectTrigger>
                                         <SelectContent>
                                             {CAMPAIGN_OPTIONS.map(c => (
                                                 <SelectItem key={c.id} value={String(c.id)}>
-                                                    {c.label} <span className="text-slate-400 ml-1">({c.key})</span>
+                                                    {campaignLabel(c)}
                                                 </SelectItem>
                                             ))}
                                         </SelectContent>
@@ -476,7 +494,7 @@ export default function UploadLeadsPage() {
                                     <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs space-y-2">
                                         <p className="font-bold flex items-center gap-1.5"><CheckCircle2 className="h-4 w-4 text-emerald-600" /> Upload accepted — processing</p>
                                         {uploadResult?.upload_id && <p className="font-mono text-[10px] text-emerald-700 break-all">Upload ID: {uploadResult.upload_id}</p>}
-                                        {selectedCampaign && <p>Assigned to <span className="font-bold">{selectedCampaign.label}</span> ({selectedCampaign.key})</p>}
+                                        {selectedCampaign && <p>Assigned to <span className="font-bold">{selectedCampaign.label}</span> ({campaignNames[String(selectedCampaign.id)] || selectedCampaign.key})</p>}
                                         {Array.isArray(uploadResult?.outreach_channels) && uploadResult.outreach_channels.length > 0 && (
                                             <p>
                                                 Channels:{" "}
