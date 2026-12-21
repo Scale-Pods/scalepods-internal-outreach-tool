@@ -328,6 +328,33 @@ function last10Digits(phone?: string | null): string {
     return String(phone || '').replace(/\D/g, '').slice(-10);
 }
 
+function allDigits(phone?: string | null): string {
+    return String(phone || '').replace(/\D/g, '');
+}
+
+/** Country-aware phone matching. A lead number stored WITH its country code only matches a
+ *  call to the exact same full digit string (so +44 7x… never matches +91 7x… sharing the
+ *  same last 10 digits). A lead number stored WITHOUT a country code (8-10 digits) matches by
+ *  suffix, as before. Leads that belong to a campaign win over campaign-less rows. */
+function createLeadPhoneIndex() {
+    const full = new Map<string, any>();
+    const short = new Map<string, any>();
+    return {
+        register(lead: any, phone?: string | null) {
+            const d = allDigits(phone);
+            if (d.length < 8) return;
+            const map = d.length <= 10 ? short : full;
+            const cur = map.get(d);
+            if (!cur || (cur.campaign_id == null && lead.campaign_id != null)) map.set(d, lead);
+        },
+        find(phone?: string | null): any | undefined {
+            const d = allDigits(phone);
+            if (d.length < 8) return undefined;
+            return full.get(d) || short.get(d.slice(-10)) || short.get(d.slice(-9)) || short.get(d.slice(-8));
+        },
+    };
+}
+
 /** Fetches sarvam call rows from vapi_call_logs with date filtering pushed to Postgres,
  *  then resolves campaign/lead attribution via a small targeted outreach_leads lookup
  *  scoped only to the phone numbers present in that result set. */
@@ -380,20 +407,19 @@ async function loadSarvamCallsWithAttribution(filters: Pick<CampaignVoiceFilterP
         });
     });
 
-    // Resolve lead/campaign attribution only for the phone numbers actually present here.
+    // Only calls NOT referenced by a lead slot need a phone fallback. The fallback is
+    // country-aware (full number incl. country code), never a bare last-10-digit match.
+    const phoneIndex = createLeadPhoneIndex();
+    calledLeads.forEach(l => phoneIndex.register(l, l.mobile_number));
     const phoneDigitsSet = new Set<string>();
     rows.forEach(r => {
+        if (slotByRef.has(String(r.id))) return;
+        if (phoneIndex.find(r.customer_phone)) return;
         const digits = last10Digits(r.customer_phone);
         if (digits.length >= 7) phoneDigitsSet.add(digits);
     });
-
-    const leadByPhone = new Map<string, any>();
-    calledLeads.forEach(l => {
-        const digits = last10Digits(l.mobile_number);
-        if (phoneDigitsSet.has(digits) && !leadByPhone.has(digits)) leadByPhone.set(digits, l);
-    });
     // Phone search is slow, so only run it for numbers the called leads don't cover.
-    const phoneDigitsList = Array.from(phoneDigitsSet).filter(d => !leadByPhone.has(d));
+    const phoneDigitsList = Array.from(phoneDigitsSet);
     const PHONE_CHUNK_SIZE = 40;
     const phoneChunks: string[][] = [];
     for (let i = 0; i < phoneDigitsList.length; i += PHONE_CHUNK_SIZE) {
@@ -423,12 +449,7 @@ async function loadSarvamCallsWithAttribution(filters: Pick<CampaignVoiceFilterP
             continue;
         }
         (res.data || []).forEach((l: any) => {
-            [l.mobile_number, l.mobile_number_2, l.company_phone].forEach(p => {
-                const digits = last10Digits(p);
-                if (digits.length >= 7 && phoneDigitsSet.has(digits) && !leadByPhone.has(digits)) {
-                    leadByPhone.set(digits, l);
-                }
-            });
+            [l.mobile_number, l.mobile_number_2, l.company_phone].forEach(p => phoneIndex.register(l, p));
         });
     }
 
@@ -439,8 +460,8 @@ async function loadSarvamCallsWithAttribution(filters: Pick<CampaignVoiceFilterP
         const slot = slotByRef.get(String(r.id));
         if (slot) return mapVapiRowToCall(r, slot.lead, slot.callNumber, aliasMap);
 
-        const digits = last10Digits(r.customer_phone);
-        const lead = digits ? leadByPhone.get(digits) : undefined;
+        const digits = allDigits(r.customer_phone);
+        const lead = digits ? phoneIndex.find(r.customer_phone) : undefined;
 
         const touchIndex = (touchCounters.get(digits) || 0) + 1;
         touchCounters.set(digits, touchIndex);
@@ -597,7 +618,7 @@ export async function getCampaignVoiceCallByLeadId(leadId: string): Promise<{
     const [{ data: lead, error: leadErr }, aliasMap] = await Promise.all([
         supabaseAdmin
             .from('outreach_leads')
-            .select('id, full_name, first_name, last_name, mobile_number, mobile_number_2, company_phone, company_name, campaign_id, campaign_key, assigned_lead, call_1_sentiment, call_2_sentiment, call_3_sentiment, call_1_note, call_2_note, call_3_note')
+            .select('id, full_name, first_name, last_name, mobile_number, mobile_number_2, company_phone, company_name, campaign_id, campaign_key, assigned_lead, call_1_sentiment, call_2_sentiment, call_3_sentiment, call_1_note, call_2_note, call_3_note, call_1_ref, call_2_ref, call_3_ref')
             .eq('id', leadId)
             .maybeSingle(),
         getCampaignAliasMap(),
@@ -617,10 +638,37 @@ export async function getCampaignVoiceCallByLeadId(leadId: string): Promise<{
         companyName: lead.company_name || null,
     };
 
+    // 1) Calls this exact lead made: the call_N_ref slots name the vapi_call_logs rows.
+    //    A lead that shares a phone number with another lead (e.g. in two campaigns) only
+    //    ever sees its own calls here.
+    const slotRefs: { id: string; callNumber: 1 | 2 | 3 }[] = ([1, 2, 3] as const)
+        .map(n => ({ id: String((lead as any)[`call_${n}_ref`] || ''), callNumber: n }))
+        .filter(x => x.id);
+    if (slotRefs.length > 0) {
+        const { data: refRows, error: refErr } = await supabaseAdmin
+            .from('vapi_call_logs')
+            .select('id, started_at, customer_phone, customer_name, duration_seconds, status, cost_usd, summary, recording_url, transcript, created_at, vapi_account, assistantId, type')
+            .in('id', slotRefs.map(x => x.id));
+        if (refErr) {
+            console.error('[campaign-voice] getCampaignVoiceCallByLeadId ref lookup error:', refErr);
+            throw new Error(refErr.message || 'Failed to fetch call for lead');
+        }
+        const numberById = new Map(slotRefs.map(x => [x.id, x.callNumber] as const));
+        const refCalls = (refRows || [])
+            .map(r => mapVapiRowToCall(r, lead, numberById.get(String(r.id)) || 1, aliasMap))
+            .sort((a, b) => parseSafeTimestamp(b.callDate) - parseSafeTimestamp(a.callDate));
+        if (refCalls.length > 0) return { lead: leadSummary, call: refCalls[0], calls: refCalls };
+    }
+
+    // 2) No linked calls yet: fall back to the lead's own numbers, matched on the FULL
+    //    number (country code included), never on the last 10 digits alone.
     const phoneDigitsSet = new Set<string>();
+    const ownDigits = new Set<string>();
     [lead.mobile_number, lead.mobile_number_2, lead.company_phone].forEach(p => {
         const d = last10Digits(p);
         if (d.length >= 7) phoneDigitsSet.add(d);
+        const a = allDigits(p);
+        if (a.length >= 8) ownDigits.add(a);
     });
 
     if (phoneDigitsSet.size === 0) {
@@ -642,7 +690,13 @@ export async function getCampaignVoiceCallByLeadId(leadId: string): Promise<{
         throw new Error(error.message || 'Failed to fetch call for lead');
     }
 
+    const samePerson = (customerPhone?: string | null) => {
+        const c = allDigits(customerPhone);
+        return Array.from(ownDigits).some(o => (o.length <= 10 ? c.endsWith(o) : c === o));
+    };
+
     const calls = (rows || [])
+        .filter(r => samePerson(r.customer_phone))
         .map((r, idx) => mapVapiRowToCall(r, lead, (Math.min(idx + 1, 3) as 1 | 2 | 3), aliasMap))
         .sort((a, b) => parseSafeTimestamp(b.callDate) - parseSafeTimestamp(a.callDate));
 
@@ -684,7 +738,9 @@ export async function getCampaignVoiceCallByPhone(phone: string): Promise<{
         throw new Error(error.message || 'Failed to fetch call by phone');
     }
 
+    const wanted = allDigits(phone);
     const calls = (rows || [])
+        .filter(r => wanted.length <= 10 || allDigits(r.customer_phone) === wanted)
         .map((r, idx) => mapVapiRowToCall(r, matchedLead || undefined, (Math.min(idx + 1, 3) as 1 | 2 | 3), aliasMap))
         .sort((a, b) => parseSafeTimestamp(b.callDate) - parseSafeTimestamp(a.callDate));
 
