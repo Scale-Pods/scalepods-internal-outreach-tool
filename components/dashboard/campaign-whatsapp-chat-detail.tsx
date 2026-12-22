@@ -10,6 +10,7 @@ import {
     User,
     Bot,
     Link as LinkIcon,
+    Copy,
     Check,
     Tag,
     Building,
@@ -26,14 +27,18 @@ interface CampaignWhatsAppChatDetailProps {
     lead: CampaignWaLead | null;
     onClose?: () => void;
     loading?: boolean;
+    /** Read-only shared page: hides the share-link button. */
+    isPublic?: boolean;
 }
 
 export function CampaignWhatsAppChatDetail({
     lead,
     onClose,
     loading = false,
+    isPublic = false,
 }: CampaignWhatsAppChatDetailProps) {
     const [copied, setCopied] = useState(false);
+    const [linkCopied, setLinkCopied] = useState(false);
     const chatContainerRef = useRef<HTMLDivElement>(null);
 
     const messages = useMemo(() => {
@@ -87,6 +92,15 @@ export function CampaignWhatsAppChatDetail({
         navigator.clipboard.writeText(lead.mobileNumber);
         setCopied(true);
         setTimeout(() => setCopied(false), 2000);
+    };
+
+    // Share link is keyed by outreach_leads.id (unique per lead), like the voice call link.
+    const handleCopyShareLink = () => {
+        if (!lead?.id) return;
+        const shareUrl = `${window.location.origin}/dashboard/campaigns/whatsapp/chat/${lead.id}`;
+        navigator.clipboard.writeText(shareUrl);
+        setLinkCopied(true);
+        setTimeout(() => setLinkCopied(false), 2000);
     };
 
     if (loading) {
@@ -154,9 +168,24 @@ export function CampaignWhatsAppChatDetail({
                         }`}
                         onClick={handleCopyPhone}
                     >
-                        {copied ? <Check className="h-3.5 w-3.5" /> : <LinkIcon className="h-3.5 w-3.5" />}
+                        {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                         {copied ? 'Phone Copied!' : 'Copy Phone'}
                     </Button>
+                    {!isPublic && (
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            className={`gap-1.5 text-[10px] font-black uppercase transition-all border shadow-sm ${
+                                linkCopied
+                                    ? 'text-emerald-600 border-emerald-200 bg-emerald-50'
+                                    : 'text-slate-600 border-slate-200 bg-slate-50 hover:bg-slate-100'
+                            }`}
+                            onClick={handleCopyShareLink}
+                        >
+                            {linkCopied ? <Check className="h-3.5 w-3.5" /> : <LinkIcon className="h-3.5 w-3.5" />}
+                            {linkCopied ? 'Link Copied!' : 'Share Link'}
+                        </Button>
+                    )}
                 </div>
             </div>
 

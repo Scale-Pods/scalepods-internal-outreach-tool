@@ -84,6 +84,8 @@ export interface CampaignWaOverviewStats {
     /** People who messaged first and were never sent outreach. */
     inboundReplies: number;
     totalMessagesSent: number;
+    /** Leads whose latest WhatsApp send failed (same definition as the Chat page's Failed Delivery). */
+    failedLeads: number;
     pfLeads: number;
     positiveLeads: number;
     totalEnrolled: number;
@@ -654,14 +656,10 @@ async function loadWaLeadsNormalized(filters: Pick<CampaignWaFilterParams, 'from
         .select(WA_LEAD_COLUMNS)
         .or('whatsapp_status.not.is.null,whatsapp_outreach_message.neq.[],whatsapp_conversation.neq.[]');
 
-    if (filters.from || filters.to) {
-        const fromIso = filters.from || '1970-01-01T00:00:00.000Z';
-        const toIso = filters.to || '2099-12-31T23:59:59.999Z';
-        // last_contacted_at in range, OR (no last_contacted_at but created_at in range) —
-        // mirrors the lastContactedAt-falls-back-to-createdAt rule used everywhere else.
-        query = query.or(`and(last_contacted_at.gte.${fromIso},last_contacted_at.lte.${toIso}),and(last_contacted_at.is.null,created_at.gte.${fromIso},created_at.lte.${toIso})`);
-    }
-
+    // No date filter here on purpose. last_contacted_at only holds the LATEST contact, so
+    // filtering on it dropped any lead whose in-range activity (e.g. a failed send) was
+    // followed by a later contact — past date ranges under-counted leads and failures.
+    // The date scoping happens below, on each message's own timestamp.
     return query.order('last_contacted_at', { ascending: false, nullsFirst: false }).order('id', { ascending: true });
     };
 
@@ -689,11 +687,29 @@ async function loadWaLeadsNormalized(filters: Pick<CampaignWaFilterParams, 'from
     }
 
     const dateRange = (filters.from || filters.to) ? { fromIso: filters.from, toIso: filters.to } : undefined;
-    const normalized = (leads || []).map(row => {
+    const fromMs = filters.from ? parseSafeTimestamp(filters.from) : -Infinity;
+    const toMs = filters.to ? parseSafeTimestamp(filters.to) : Infinity;
+    const inRange = (raw: unknown) => {
+        if (!raw) return false;
+        const t = parseSafeTimestamp(raw);
+        return t >= fromMs && t <= toMs;
+    };
+    const normalized: CampaignWaLead[] = [];
+    for (const row of leads || []) {
         const item = normalizeCampaignWaLead(row, dateRange);
+        if (dateRange) {
+            // A lead belongs to the range when any of its own messages (sent, failed or
+            // replied) falls inside it; leads with no message timestamps fall back to
+            // last_contacted_at / created_at, as before.
+            const hasActivity = item.timeline.some(m => inRange(m.date));
+            const fallback = item.timeline.length === 0 &&
+                (row.last_contacted_at ? inRange(row.last_contacted_at) : inRange(row.created_at));
+            const statusTouch = inRange(row.last_contacted_at);
+            if (!hasActivity && !fallback && !statusTouch) continue;
+        }
         item.campaignAlias = resolveCampaignAliasFromMap(item.campaignId, item.campaignKey, aliasMap, row.assigned_lead);
-        return item;
-    });
+        normalized.push(item);
+    }
 
     await enrichLeadsWithWhatsappFailureLogs(normalized);
     return normalized;
@@ -788,6 +804,7 @@ function computeWaOverviewStats(filtered: CampaignWaLead[]): CampaignWaOverviewS
     let pfLeads = 0;
     let positiveLeads = 0;
     let inboundReplies = 0;
+    let failedLeads = 0;
 
     const campaignMap: Record<string, {
         campaignId: string;
@@ -811,7 +828,7 @@ function computeWaOverviewStats(filtered: CampaignWaLead[]): CampaignWaOverviewS
 
         totalMessagesSent += lead.messagesSentCount;
         // Replies are counted as people, not individual messages.
-        const replied = lead.repliesCount > 0 ? 1 : 0;
+        const replied = lead.hasReplied ? 1 : 0;
         const inbound = lead.outreachMessages.length === 0 ? replied : 0;
         totalReplies += replied;
         inboundReplies += inbound;
@@ -849,7 +866,10 @@ function computeWaOverviewStats(filtered: CampaignWaLead[]): CampaignWaOverviewS
         campaignMap[cKey].totalReplies += replied;
         campaignMap[cKey].inboundReplies += inbound;
         campaignMap[cKey].messagesSent += lead.messagesSentCount;
-        if (!isContacted && lead.isFailed) campaignMap[cKey].failedLeads++;
+        if (lead.isFailed) {
+            campaignMap[cKey].failedLeads++;
+            failedLeads++;
+        }
         if (lead.isPf) campaignMap[cKey].pfLeads++;
         if (lead.isPositive) campaignMap[cKey].positiveLeads++;
     });
@@ -863,6 +883,7 @@ function computeWaOverviewStats(filtered: CampaignWaLead[]): CampaignWaOverviewS
         uniqueLeadsContacted,
         totalReplies,
         totalMessagesSent,
+        failedLeads,
         pfLeads,
         positiveLeads,
         totalEnrolled: filtered.length,
@@ -892,6 +913,27 @@ export async function getCampaignWaLeads(filters: CampaignWaFilterParams = {}) {
 
     const normalized = await fetchWaLeadsNormalized(filters);
     let leads = filterWaLeads(normalized, filters);
+
+    // Totals for the whole date + campaign scope (before search / reply / failure
+    // filters and before pagination), so pages that show headline cards never
+    // derive them from a truncated slice and always agree with the Overview page.
+    const summary = {
+        totalLeads: leads.length,
+        contactedLeads: 0,
+        messagesSent: 0,
+        repliedLeads: 0,
+        failedLeads: 0,
+        failedBreakdown: { healthy_ecosystem: 0, undeliverable: 0, parameter_error: 0, other: 0 },
+    };
+    for (const l of leads) {
+        if (l.isContacted) summary.contactedLeads++;
+        summary.messagesSent += l.messagesSentCount;
+        if (l.hasReplied) summary.repliedLeads++;
+        if (l.isFailed) {
+            summary.failedLeads++;
+            summary.failedBreakdown[l.failureCategory || 'other']++;
+        }
+    }
 
     // Apply search filter
     if (filters.search && filters.search.trim()) {
@@ -983,6 +1025,7 @@ export async function getCampaignWaLeads(filters: CampaignWaFilterParams = {}) {
         pageSize,
         totalPages: Math.ceil(totalCount / pageSize) || 1,
         failedSummary,
+        summary,
     };
 }
 

@@ -175,11 +175,12 @@ async function computeActivity(fromIso: string, toIso: string): Promise<Campaign
         entry.replies += c.totalReplies;
         waByCampaign.set(toKey(c.campaignId), entry);
     }
-    const voiceByCampaign = new Map<string, { calls: number; answered: number }>();
+    const voiceByCampaign = new Map<string, { calls: number; answered: number; leads: number }>();
     for (const c of voice.campaignBreakdown) {
-        const entry = voiceByCampaign.get(toKey(c.campaignId)) || { calls: 0, answered: 0 };
+        const entry = voiceByCampaign.get(toKey(c.campaignId)) || { calls: 0, answered: 0, leads: 0 };
         entry.calls += c.totalCalls;
         entry.answered += c.pickedUpCalls;
+        entry.leads += c.uniqueLeads;
         voiceByCampaign.set(toKey(c.campaignId), entry);
     }
 
@@ -224,7 +225,9 @@ async function computeActivity(fromIso: string, toIso: string): Promise<Campaign
             whatsappSent: waCounts?.sent ?? 0,
             whatsappReplies: waCounts?.replies ?? 0,
             whatsappFailed: t.whatsappFailed,
-            voiceActive: t.voiceActive,
+            // Leads that were actually called in the range. last_contacted_at is shared by
+            // every channel, so counting on it made WhatsApp/email-contacted leads look "voice active".
+            voiceActive: voiceCounts?.leads ?? 0,
             voiceCalls: voiceCounts?.calls ?? 0,
             voiceAnswered: voiceCounts?.answered ?? 0,
         };

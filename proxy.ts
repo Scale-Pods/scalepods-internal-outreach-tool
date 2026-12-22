@@ -42,7 +42,11 @@ export async function proxy(request: NextRequest) {
         // Ensure it has a parameter after /call/
         const isPublicCampaignCall = pathname.startsWith('/dashboard/campaigns/voice/call/') && pathname.split('/').length > 5;
 
-        if (isPublicChat || isPublicCampaignCall) {
+        // ALLOW PUBLIC ACCESS to specific campaign WhatsApp chat share links
+        // (/dashboard/campaigns/whatsapp/chat/<leadId>); the plain /chat list page stays protected.
+        const isPublicCampaignWaChat = pathname.startsWith('/dashboard/campaigns/whatsapp/chat/') && pathname.split('/').length > 5 && pathname.split('/')[5] !== '';
+
+        if (isPublicChat || isPublicCampaignCall || isPublicCampaignWaChat) {
             // Allow them through without needing a valid auth token
             return NextResponse.next();
         }
