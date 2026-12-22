@@ -891,11 +891,9 @@ function formatDurationSeconds(totalSeconds: number): string {
     return `${mins}m ${secs}s`;
 }
 
-/** Top-line dashboard counts — backed by get_campaigns_dashboard_stats RPC (all-time)
+/** Top-line dashboard counts — computed from message/call timestamps (all-time = open range)
  *  or filtered by date using outreach_leads, with WhatsApp and Voice metrics. */
 export async function getCampaignsDashboardStats(filters: CampaignsDashboardFilters = {}): Promise<CampaignsDashboardStats> {
-    const hasDateFilter = !!(filters.from || filters.to);
-
     let totalLeads = 0;
     let totalCampaigns = 0;
     let emailSent = 0;
@@ -910,27 +908,10 @@ export async function getCampaignsDashboardStats(filters: CampaignsDashboardFilt
     let waOverview;
     let voiceOverview;
 
-    if (!hasDateFilter) {
-        const [{ data, error }, wa, voice] = await Promise.all([
-            supabaseAdmin.rpc('get_campaigns_dashboard_stats'),
-            getCampaignWaOverview(filters),
-            getCampaignVoiceOverview(filters),
-        ]);
-        if (error) throw new Error(error.message);
-        const row = data?.[0];
-        totalLeads = row?.total_leads ?? 0;
-        totalCampaigns = row?.total_campaigns ?? 0;
-        emailSent = row?.email_sent ?? 0;
-        emailReplied = row?.email_replied ?? 0;
-        unsubscribed = row?.unsubscribed ?? 0;
-        bounced = row?.bounced ?? 0;
-        whatsappActive = row?.whatsapp_active ?? 0;
-        voiceActive = row?.voice_active ?? 0;
-        contacted = row?.contacted ?? 0;
-        newLeads = row?.new_leads ?? 0;
-        waOverview = wa;
-        voiceOverview = voice;
-    } else {
+    // One code path for every range, including "all time" (open-ended from/to).
+    // The old all-time RPC counted voice/contacted differently from the date
+    // views, so the same campaign showed different numbers depending on the filter.
+    {
         const activity = await getCampaignActivity(filters);
         for (const c of activity.campaigns) {
             totalLeads += c.totalLeads;
@@ -1151,43 +1132,10 @@ export function resolveInstantlyStatusFromMap(
     return null;
 }
 
-/** Per-campaign breakdown — backed by the get_campaigns_summary RPC (a
- *  single GROUP BY query, no row data leaves Postgres). */
+/** Per-campaign breakdown, computed from message/call timestamps. */
 export async function getCampaignsSummary(filters: { from?: string; to?: string } = {}): Promise<CampaignSummary[]> {
-    const hasDateFilter = !!(filters.from || filters.to);
-
-    if (hasDateFilter) return (await getCampaignActivity(filters)).campaigns;
-
-    const [{ data, error }, aliasMap, instantlyStatusMap] = await Promise.all([
-        supabaseAdmin.rpc('get_campaigns_summary'),
-        getCampaignAliasMap(),
-        getInstantlyCampaignStatusMap(),
-    ]);
-    if (error) throw new Error(error.message);
-    return (data || []).map((row: any) => {
-        const campaignName =
-            row.campaign_id !== null && row.campaign_id !== undefined && String(row.campaign_id).trim() !== ''
-                ? `ScalePods Internal Outreach ${row.campaign_id}`
-                : row.campaign_name;
-        const instantly = resolveInstantlyStatusFromMap(row.campaign_id, campaignName, instantlyStatusMap);
-        return {
-            campaignId: row.campaign_id,
-            campaignName,
-            campaignAlias: resolveCampaignAliasFromMap(row.campaign_id, null, aliasMap),
-            instantlyStatus: instantly?.campaignStatus ?? null,
-            instantlyCampaignId: instantly?.campaignId ?? null,
-            color: campaignColor(row.campaign_id),
-            totalLeads: row.total_leads ?? 0,
-            emailSent: row.email_sent ?? 0,
-            emailReplied: row.email_replied ?? 0,
-            unsubscribed: row.unsubscribed ?? 0,
-            bounced: row.bounced ?? 0,
-            whatsappActive: row.whatsapp_active ?? 0,
-            voiceActive: row.voice_active ?? 0,
-            contacted: row.contacted ?? 0,
-            newLeads: row.new_leads ?? 0,
-        };
-    });
+    // Same path for dated and all-time views (see getCampaignsDashboardStats).
+    return (await getCampaignActivity(filters)).campaigns;
 }
 
 export interface ChannelStats {
@@ -1206,7 +1154,8 @@ export interface ChannelStats {
  *  campaign sub-pages (a single aggregate query per channel instead of
  *  filtering the full in-memory lead list in JS). */
 export async function getChannelStats(channel: OutreachChannel, filters: { from?: string; to?: string } = {}): Promise<ChannelStats> {
-    if (filters.from || filters.to) {
+    // Always the computed path; an omitted from/to means "all time".
+    {
         const fromIso = filters.from || '1970-01-01T00:00:00.000Z';
         const toIso = filters.to || '2099-12-31T23:59:59.999Z';
         const channelFilter = JSON.stringify([channel]);
@@ -1250,49 +1199,29 @@ export async function getChannelStats(channel: OutreachChannel, filters: { from?
             };
         }
 
-        const [enrolledRes, emailSentRes, emailRepliedRes, unsubsRes, bouncedRes] = await Promise.all([
-            supabaseAdmin.from('outreach_leads').select('id', { count: 'exact', head: true }).contains('outreach_channels', channelFilter),
-            supabaseAdmin.from('outreach_leads').select('id', { count: 'exact', head: true }).contains('outreach_channels', channelFilter).gte('last_contacted_at', fromIso).lte('last_contacted_at', toIso),
-            supabaseAdmin.from('outreach_leads').select('id', { count: 'exact', head: true }).contains('outreach_channels', channelFilter).gte('last_replied_at', fromIso).lte('last_replied_at', toIso),
-            supabaseAdmin.from('outreach_leads').select('id', { count: 'exact', head: true }).contains('outreach_channels', channelFilter).eq('unsubscribed', true).gte('last_contacted_at', fromIso).lte('last_contacted_at', toIso),
-            supabaseAdmin.from('outreach_leads').select('id', { count: 'exact', head: true }).contains('outreach_channels', channelFilter).eq('bounced', true).gte('last_contacted_at', fromIso).lte('last_contacted_at', toIso),
-        ]);
-
+        const enrolledRes = await supabaseAdmin.from('outreach_leads').select('id', { count: 'exact', head: true }).contains('outreach_channels', channelFilter);
         if (enrolledRes.error) throw new Error(enrolledRes.error.message);
-        if (emailSentRes.error) throw new Error(emailSentRes.error.message);
-
         const enrolled = enrolledRes.count;
-        const emailSent = emailSentRes.count;
-        const emailReplied = emailRepliedRes.count;
-        const unsubs = unsubsRes.count;
-        const bounced = bouncedRes.count;
 
-        const active = emailSent ?? 0;
+        // last_contacted_at is shared by all channels, so "active" for WhatsApp and
+        // voice comes from the channel's own activity (messages / calls), not from it.
+        const activity = await getCampaignActivity(filters);
+        const active = channel === 'whatsapp'
+            ? activity.whatsapp.uniqueLeadsContacted
+            : activity.campaigns.reduce((sum, c) => sum + c.voiceActive, 0);
         const notStarted = Math.max(0, (enrolled ?? 0) - active);
 
         return {
             enrolled: enrolled ?? 0,
             active,
             notStarted,
-            emailSent: emailSent ?? 0,
-            emailReplied: emailReplied ?? 0,
-            unsubscribed: unsubs ?? 0,
-            bounced: bounced ?? 0,
+            // Email metrics only apply to the email channel.
+            emailSent: 0,
+            emailReplied: 0,
+            unsubscribed: 0,
+            bounced: 0,
         };
     }
-
-    const { data, error } = await supabaseAdmin.rpc('get_campaigns_channel_stats', { p_channel: channel });
-    if (error) throw new Error(error.message);
-    const row = data?.[0];
-    return {
-        enrolled: row?.enrolled ?? 0,
-        active: row?.active ?? 0,
-        notStarted: row?.not_started ?? 0,
-        emailSent: row?.email_sent ?? 0,
-        emailReplied: row?.email_replied ?? 0,
-        unsubscribed: row?.unsubscribed ?? 0,
-        bounced: row?.bounced ?? 0,
-    };
 }
 
 /** Distinct campaigns represented within one channel's enrolled leads —
